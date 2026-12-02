@@ -1,5 +1,5 @@
 ---
-subcategory: "Application and Access Profile Management"
+subcategory: "Applications & Profiles"
 layout: "britive"
 page_title: "britive_application_scan_schedule Resource - britive"
 description: |-

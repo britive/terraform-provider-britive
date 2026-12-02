@@ -1,5 +1,5 @@
 ---
-subcategory: "Application and Access Profile Management"
+subcategory: "Applications & Profiles"
 layout: "britive"
 page_title: "britive_profile_session_attribute Resource - britive"
 description: |-
