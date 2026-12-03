@@ -195,6 +195,8 @@ func (p *BritiveProvider) DataSources(_ context.Context) []func() datasource.Dat
 		datasources.NewUserAttributeDataSource,
 		datasources.NewResourceManagerBrokerPoolDataSource,
 		datasources.NewSAMLMetadataDataSource,
+		datasources.NewServiceIdentityDataSource,
+		datasources.NewWorkloadIdentityProviderDataSource,
 	}
 }
 
@@ -206,6 +208,7 @@ func (p *BritiveProvider) Resources(_ context.Context) []func() resource.Resourc
 		resources.NewTagOwnerResource,
 		resources.NewConstraintResource,
 		resources.NewTagMemberResource,
+		resources.NewServiceIdentityResource,
 		resources.NewEntityGroupResource,
 		resources.NewEntityEnvironmentResource,
 		resources.NewPolicyResource,
