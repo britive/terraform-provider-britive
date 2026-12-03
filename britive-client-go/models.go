@@ -958,3 +958,113 @@ type SAMLSettings struct {
 	SignInURL              string `json:"signInUrl"`
 	SignOutURL             string `json:"signOutUrl"`
 }
+
+// ServiceIdentityRelationship - one owner or On Behalf Of (delegate) entry of a service identity.
+// A request may carry relatedEntityId, relatedEntityName, or both; a GET always returns both.
+type ServiceIdentityRelationship struct {
+	RelatedEntityID   string `json:"relatedEntityId,omitempty"`
+	RelatedEntityName string `json:"relatedEntityName,omitempty"`
+	RelatedEntityType string `json:"relatedEntityType"`
+	RelationType      string `json:"relationType,omitempty"`
+}
+
+// ServiceIdentityRelationships - the owners and delegates of a service identity.
+type ServiceIdentityRelationships struct {
+	Owners    []ServiceIdentityRelationship `json:"owners"`
+	Delegates []ServiceIdentityRelationship `json:"delegates"`
+}
+
+// ServiceIdentityAttribute - one custom attribute value of a service identity. A multi-valued
+// attribute appears once per value.
+type ServiceIdentityAttribute struct {
+	AttributeID    string `json:"attributeId"`
+	AttributeName  string `json:"attributeName,omitempty"`
+	AttributeValue string `json:"attributeValue"`
+}
+
+// ServiceIdentity - a service identity as returned by GET /api/users/{id}.
+type ServiceIdentity struct {
+	UserID                string                        `json:"userId,omitempty"`
+	Name                  string                        `json:"name,omitempty"`
+	Description           string                        `json:"description,omitempty"`
+	Type                  string                        `json:"type,omitempty"`
+	BusinessUse           string                        `json:"businessUse,omitempty"`
+	Category              string                        `json:"category,omitempty"`
+	Status                string                        `json:"status,omitempty"`
+	ServiceIdentityType   string                        `json:"serviceIdentityType,omitempty"`
+	TokenExpiresOn        string                        `json:"tokenExpiresOn,omitempty"`
+	TokenExpirationInDays *int64                        `json:"tokenExpirationInDays,omitempty"`
+	Relationships         *ServiceIdentityRelationships `json:"relationships,omitempty"`
+	Attributes            []ServiceIdentityAttribute    `json:"attributes,omitempty"`
+}
+
+// ServiceIdentityCreateRequest - body of POST /api/users. It never creates a token.
+type ServiceIdentityCreateRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Type        string `json:"type"`
+	BusinessUse string `json:"businessUse"`
+	Category    string `json:"category"`
+	Status      string `json:"status"`
+}
+
+// ServiceIdentityUpdateRequest - body of PATCH /api/users/{id}. Britive replaces relationships and
+// attributes with what the body carries, so the full lists are always sent.
+type ServiceIdentityUpdateRequest struct {
+	Name          string                       `json:"name"`
+	Description   string                       `json:"description"`
+	Type          string                       `json:"type"`
+	BusinessUse   string                       `json:"businessUse"`
+	Category      string                       `json:"category"`
+	Relationships ServiceIdentityRelationships `json:"relationships"`
+	Attributes    []ServiceIdentityAttribute   `json:"attributes"`
+}
+
+// ServiceIdentityToken - token details of a Static service identity. The token value is never
+// returned by this API and is deliberately not modeled.
+type ServiceIdentityToken struct {
+	ID                  string `json:"id,omitempty"`
+	ExpiresOn           string `json:"expiresOn,omitempty"`
+	CreatedOn           string `json:"createdOn,omitempty"`
+	TokenExpirationDays int64  `json:"tokenExpirationDays,omitempty"`
+	Status              string `json:"status,omitempty"`
+}
+
+// WorkloadIdentityProviderAttributeMap - an attribute a workload identity provider can match on.
+type WorkloadIdentityProviderAttributeMap struct {
+	IdpAttr   string `json:"idpAttr"`
+	UserAttr  string `json:"userAttr"`
+	MatchType string `json:"matchType"`
+}
+
+// WorkloadIdentityProvider - an OIDC or AWS provider used by federated service identities.
+// These are separate from the sign-in identity providers under /api/identity-providers.
+type WorkloadIdentityProvider struct {
+	ID               int64                                  `json:"id"`
+	Name             string                                 `json:"name"`
+	IdpType          string                                 `json:"idpType"`
+	Description      string                                 `json:"description"`
+	AttributesMap    []WorkloadIdentityProviderAttributeMap `json:"attributesMap"`
+	ValidationWindow int64                                  `json:"validationWindow"`
+	MaxDuration      int64                                  `json:"maxDuration"`
+}
+
+// ServiceIdentityMappingAttribute - an attribute (by ID) and the values a workload token must match.
+type ServiceIdentityMappingAttribute struct {
+	AttrID string   `json:"attrId"`
+	Values []string `json:"values"`
+}
+
+// ServiceIdentityFederatedRequest - body of POST /api/workload/users/{id}/identity-provider.
+type ServiceIdentityFederatedRequest struct {
+	IdpID             int64                             `json:"idpId"`
+	TokenDuration     int64                             `json:"tokenDuration"`
+	MappingAttributes []ServiceIdentityMappingAttribute `json:"mappingAttributes"`
+}
+
+// ServiceIdentityFederated - federated settings of a service identity.
+type ServiceIdentityFederated struct {
+	Idp               *WorkloadIdentityProvider         `json:"idp"`
+	TokenDuration     int64                             `json:"tokenDuration"`
+	MappingAttributes []ServiceIdentityMappingAttribute `json:"mappingAttributes"`
+}
