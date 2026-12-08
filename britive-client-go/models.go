@@ -58,6 +58,77 @@ type IdentityProvider struct {
 	// "Allow tag name and description to be editable". When false, the API
 	// rejects name/description changes on connected external tags (UT-0010).
 	AllowEditingExternalTags bool `json:"allowEditingExternalTags,omitempty"`
+
+	// The fields below are only read from the API. They are omitempty because
+	// IdentityProvider is also embedded in tag requests, which send just the id.
+	ScimProvider              string                     `json:"scimProvider,omitempty"`
+	SsoProvider               string                     `json:"ssoProvider,omitempty"`
+	ScimEnabled               bool                       `json:"scimEnabled,omitempty"`
+	SamlMetadata              *IdentityProviderSAMLInfo  `json:"samlMetadata,omitempty"`
+	SsoConfig                 *IdentityProviderSSOConfig `json:"ssoConfig,omitempty"`
+	UserAttributeScimMappings []UserAttributeScimMapping `json:"userAttributeScimMappings,omitempty"`
+}
+
+// IdentityProviderSAMLInfo - the parts of uploaded SAML metadata the API returns
+type IdentityProviderSAMLInfo struct {
+	EntityID      string `json:"entityId,omitempty"`
+	SsoURL        string `json:"ssoUrl,omitempty"`
+	CertificateDn string `json:"certificateDn,omitempty"`
+}
+
+// IdentityProviderSSOConfig - the Britive URLs to configure in the identity provider
+type IdentityProviderSSOConfig struct {
+	AcsURL   string `json:"acsUrl,omitempty"`
+	LoginURL string `json:"loginUrl,omitempty"`
+	EntityID string `json:"entityId,omitempty"`
+	SloURL   string `json:"sloUrl,omitempty"`
+	ScimURL  string `json:"scimUrl,omitempty"`
+}
+
+// UserAttributeScimMapping - maps a Britive user attribute to a SCIM attribute
+type UserAttributeScimMapping struct {
+	AttributeName     string `json:"attributeName,omitempty"`
+	AttributeID       string `json:"attributeId"`
+	ScimAttributeName string `json:"scimAttributeName"`
+	BuiltIn           bool   `json:"builtIn"`
+}
+
+// IdentityProviderCreateRequest - body of POST /identity-providers
+type IdentityProviderCreateRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Type        string `json:"type"`
+	IssuerURL   string `json:"issuerUrl"`
+}
+
+// IdentityProviderUpdateRequest - body of PATCH /identity-providers/{id}.
+// No omitempty: the API overwrites every field it receives, and false must be sent.
+type IdentityProviderUpdateRequest struct {
+	Name                     string `json:"name"`
+	Description              string `json:"description"`
+	SsoProvider              string `json:"ssoProvider"`
+	ScimProvider             string `json:"scimProvider"`
+	AllowEditingExternalTags bool   `json:"allowEditingExternalTags"`
+}
+
+// SCIMAttributeMappingOperation - one item of PATCH .../scim-attribute-mappings
+type SCIMAttributeMappingOperation struct {
+	AttributeName     string `json:"attributeName"`
+	AttributeID       string `json:"attributeId"`
+	ScimAttributeName string `json:"scimAttributeName"`
+	BuiltIn           bool   `json:"builtIn"`
+	Op                string `json:"op"`
+}
+
+// SCIMToken - details of an identity provider's SCIM token. It deliberately has
+// no field for the token value, so the value is never decoded or kept.
+type SCIMToken struct {
+	ID                  string `json:"id"`
+	Status              string `json:"status"`
+	ExpiresOn           string `json:"expiresOn"`
+	CreatedOn           string `json:"createdOn"`
+	CreatedBy           string `json:"createdBy"`
+	TokenExpirationDays int    `json:"tokenExpirationDays"`
 }
 
 // User - godoc
