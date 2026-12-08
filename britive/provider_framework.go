@@ -220,6 +220,7 @@ func (p *BritiveProvider) Resources(_ context.Context) []func() resource.Resourc
 		resources.NewApplicationResource,
 		resources.NewApplicationScanScheduleResource,
 		resources.NewProfileResource,
+		resources.NewSAMLIdentityProviderResource,
 		// Resource Manager resources
 		resourcemanager.NewResourceTypeResource,
 		resourcemanager.NewResourceTypePermissionsResource,

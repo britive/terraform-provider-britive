@@ -310,8 +310,14 @@ func (c *Client) DoWithLock(req *http.Request, key string) ([]byte, error) {
 
 // Do - Perform Britive API call; retries on HTTP 429 are handled by RetryClient.
 func (c *Client) Do(req *http.Request) ([]byte, error) {
+	return c.doWithContentType(req, "application/json")
+}
+
+// doWithContentType is Do with a caller-chosen Content-Type, for Britive
+// endpoints that take a non-JSON body (for example a multipart file upload).
+func (c *Client) doWithContentType(req *http.Request, contentType string) ([]byte, error) {
 	req.Header.Set("Authorization", authorizationHeaderValue(c.Token))
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	userAgent := fmt.Sprintf("britive-client-go/%s golang/%s %s/%s britive-terraform/%s", c.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH, c.Version)
 	req.Header.Add("User-Agent", userAgent)
 
