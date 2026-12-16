@@ -52,7 +52,7 @@ In addition to the above argument, the following attributes are exported:
 
 * `validation_window` - Time in seconds during which Britive accepts a workload token after it is issued.
 
-* `max_duration` - Maximum token duration in seconds.
+* `max_duration` - Maximum token duration in hours, as shown in the Britive UI. Note that `token_duration` of `britive_service_identity` is in seconds (5 hours = 18000 seconds).
 
 * `attributes_map` - Attributes the provider can match on. Each entry has:
   * `idp_attr` - The attribute name in the workload token, for example `UserId`.

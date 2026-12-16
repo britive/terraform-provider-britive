@@ -1,3 +1,10 @@
+## 3.0.7
+
+FEATURES:
+* **New Resource:** `britive_service_identity` : Create, update, and manage service identities: owners, On Behalf Of users and tags, custom attributes, status, and federated (workload identity) settings. Terraform never creates or stores a token; it reads the token's validity, expiry and status.
+* **New Data Source:** `data.britive_service_identity` : Look up a service identity by name or ID.
+* **New Data Source:** `data.britive_workload_identity_provider` : Look up a workload identity provider by name, for the `federated` block of `britive_service_identity`.
+
 ## 3.0.6
 
 FEATURES:

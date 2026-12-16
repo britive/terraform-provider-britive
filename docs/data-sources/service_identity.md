@@ -32,7 +32,7 @@ output "service_identity_type" {
 
 Exactly one of the following arguments must be set:
 
-* `name` - (Optional) The exact name of the service identity. If several service identities have this name, use `service_identity_id` instead.
+* `name` - (Optional) The exact name of the service identity (case-sensitive; a name that matches only in another case gets a suggestion). If several service identities have this name, use `service_identity_id` instead.
 
 * `service_identity_id` - (Optional) The ID of the service identity.
 

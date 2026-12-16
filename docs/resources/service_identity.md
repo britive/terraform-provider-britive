@@ -87,7 +87,7 @@ resource "britive_tag_member" "ci" {
 
 The following arguments are supported:
 
-* `name` - (Required) The service identity name. Cannot contain spaces. Can be changed without recreating the identity.
+* `name` - (Required) The service identity name. Cannot contain spaces. Names are unique in Britive ignoring case. Can be changed without recreating the identity.
 
 * `description` - (Optional) The description.
 
@@ -109,16 +109,16 @@ The following arguments are supported:
 
 * `delegate_tag` - (Optional) On Behalf Of tags. One block per tag, with the same fields as `owner_tag`.
 
-* `attribute` - (Optional) Custom identity attributes. One block per value; for a multi-valued attribute, add one block per value. Each block supports:
-  * `name` - (Required) The attribute name, for example `Manager Id`.
+* `attribute` - (Optional) Custom identity attributes. One block per value; for a multi-valued attribute, add one block per value. Only attributes that Britive allows for service identities can be used. Each block supports:
+  * `name` - (Required) The attribute name, for example `Manager Id`. Case-sensitive.
   * `value` - (Required) The attribute value.
 
 * `federated` - (Optional) Federated settings. Only one block is allowed. Each block supports:
   * `identity_provider_id` - (Required) The ID of the workload identity provider. Use the `britive_workload_identity_provider` data source.
-  * `token_duration` - (Required) Token validity in seconds.
-  * `mapping_attribute` - (Required) Attributes used to match the workload token. One block per attribute. Each block supports:
-    * `name` - (Required) The attribute name, for example `AWSUserId`.
-    * `values` - (Required) The values the workload token must match.
+  * `token_duration` - (Required) Token validity in seconds. Note that the provider's `max_duration` is in hours.
+  * `mapping_attribute` - (Required) Attributes used to match the workload token. One block per attribute, and exactly one for each attribute the workload identity provider maps (its `attributes_map`). Each block supports:
+    * `name` - (Required) The attribute name, for example `AWSUserId`. Case-sensitive.
+    * `values` - (Required) The values the workload token must match. A single-valued attribute takes one value.
 
 ### Owners and On Behalf Of entries by name or ID
 
@@ -136,7 +136,24 @@ Each entry is saved in the state in the same form as its block, so the plan show
 
 * Adding a `federated` block makes a Static identity Federated.
 * Removing the `federated` block deletes the federated settings. The identity becomes Static with no token, and keeps its ID, owners, On Behalf Of entries, attributes and profile assignments. Create a token in the Britive UI if one is needed.
-* For a Federated identity, Britive also stores the mapping values as identity attributes. They are shown only under `federated.mapping_attribute`, not as `attribute` blocks.
+* For a Federated identity, Britive also stores the mapping values as identity attributes. They are shown only under `federated.mapping_attribute`, not as `attribute` blocks, so an attribute cannot be set both in an `attribute` block and in `mapping_attribute`.
+
+### Checks during plan
+
+The provider checks the configuration against Britive during plan, so these problems are reported before anything is created or changed:
+
+* an attribute or mapping attribute name that does not exist (names are case-sensitive; a name in another case gets a suggestion);
+* an attribute that Britive does not allow for service identities;
+* several values for a single-valued attribute in `mapping_attribute`;
+* a `federated.identity_provider_id` that does not exist;
+* a `mapping_attribute` the provider does not map, or a mapped attribute with no `mapping_attribute`;
+* the same attribute in an `attribute` block and in `mapping_attribute`.
+
+If Britive still rejects a step after the identity is created, Terraform keeps the identity in the state and marks it for replacement, so it is not left behind in Britive.
+
+### Limitations
+
+* Britive does not check `token_duration` against the workload identity provider's `max_duration`.
 
 ## Attribute Reference
 
@@ -146,7 +163,7 @@ In addition to the above arguments, the following attributes are exported:
 
 * `service_identity_type` - `Static` or `Federated`.
 
-* `token_expiration_days` - Static only. Validity in days of the token created in the Britive UI. Empty if no token exists.
+* `token_expiration_days` - Static only. Read from Britive; unchanged in plans while the identity stays Static and keeps its `disabled` value. Validity in days of the token created in the Britive UI. Empty if no token exists.
 
 * `token_expires_on` - Static only. Token expiry date and time. Empty if no token exists.
 

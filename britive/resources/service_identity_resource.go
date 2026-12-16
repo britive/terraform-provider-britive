@@ -363,22 +363,63 @@ func (r *ServiceIdentityResource) ValidateConfig(ctx context.Context, req resour
 	}
 }
 
-// ModifyPlan sets service_identity_type from the configuration: Federated when a federated block
-// is set, otherwise Static.
+// ModifyPlan, for a create or an update:
+//   - sets service_identity_type from the configuration (Federated when a federated block is set);
+//   - plans the token details: none for a new or Federated identity, the current ones while a
+//     Static identity stays Static and keeps its status, unknown otherwise;
+//   - checks the configuration against Britive (attribute names and types, value counts, the
+//     workload identity provider and its mapped attributes) so problems are reported by plan,
+//     before anything is created or changed.
 func (r *ServiceIdentityResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
-	var federated types.List
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("federated"), &federated)...)
-	if resp.Diagnostics.HasError() || federated.IsUnknown() {
+	var plan ServiceIdentityResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	serviceIdentityType := britive.ServiceIdentityTypeStatic
-	if !federated.IsNull() && len(federated.Elements()) > 0 {
-		serviceIdentityType = britive.ServiceIdentityTypeFederated
+	var state *ServiceIdentityResourceModel
+	if !req.State.Raw.IsNull() {
+		state = &ServiceIdentityResourceModel{}
+		resp.Diagnostics.Append(req.State.Get(ctx, state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("service_identity_type"), types.StringValue(serviceIdentityType))...)
+
+	if !plan.Federated.IsUnknown() {
+		serviceIdentityType := britive.ServiceIdentityTypeStatic
+		if serviceIdentityListHasElements(plan.Federated) {
+			serviceIdentityType = britive.ServiceIdentityTypeFederated
+		}
+		plan.ServiceIdentityType = types.StringValue(serviceIdentityType)
+
+		switch {
+		case state == nil || serviceIdentityType == britive.ServiceIdentityTypeFederated:
+			// A new identity never has a token, and a Federated identity has none.
+			plan.TokenExpirationDays = types.Int64Null()
+			plan.TokenExpiresOn = types.StringNull()
+			plan.TokenStatus = types.StringNull()
+		case state.ServiceIdentityType.ValueString() == britive.ServiceIdentityTypeStatic && plan.Disabled.Equal(state.Disabled):
+			plan.TokenExpirationDays = state.TokenExpirationDays
+			plan.TokenExpiresOn = state.TokenExpiresOn
+			plan.TokenStatus = state.TokenStatus
+		}
+	}
+
+	if r.client != nil && serviceIdentityFullyKnown(ctx, plan.Attributes) && serviceIdentityFullyKnown(ctx, plan.Federated) {
+		attrs := newServiceIdentityAttributeLookup(r.client)
+		updateRequest := r.buildUpdateRequest(ctx, plan, attrs, &resp.Diagnostics)
+		federatedRequest := r.buildFederatedRequest(ctx, plan.Federated, attrs, &resp.Diagnostics)
+		if !resp.Diagnostics.HasError() {
+			attrs.validate(updateRequest, federatedRequest, &resp.Diagnostics)
+		}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 func (r *ServiceIdentityResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -393,6 +434,9 @@ func (r *ServiceIdentityResource) Create(ctx context.Context, req resource.Creat
 	attrs := newServiceIdentityAttributeLookup(r.client)
 	updateRequest := r.buildUpdateRequest(ctx, plan, attrs, &resp.Diagnostics)
 	federatedRequest := r.buildFederatedRequest(ctx, plan.Federated, attrs, &resp.Diagnostics)
+	if !resp.Diagnostics.HasError() {
+		attrs.validate(updateRequest, federatedRequest, &resp.Diagnostics)
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -485,6 +529,9 @@ func (r *ServiceIdentityResource) Update(ctx context.Context, req resource.Updat
 	attrs := newServiceIdentityAttributeLookup(r.client)
 	updateRequest := r.buildUpdateRequest(ctx, plan, attrs, &resp.Diagnostics)
 	federatedRequest := r.buildFederatedRequest(ctx, plan.Federated, attrs, &resp.Diagnostics)
+	if !resp.Diagnostics.HasError() {
+		attrs.validate(updateRequest, federatedRequest, &resp.Diagnostics)
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -562,14 +609,18 @@ func (r *ServiceIdentityResource) ImportState(ctx context.Context, req resource.
 			resp.Diagnostics.AddError("Invalid import ID", "Expected service-identities/name/{name}.")
 			return
 		}
-		matches, err := r.client.GetServiceIdentitiesByName(name)
+		matches, others, err := r.client.FindServiceIdentitiesByName(name)
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to search service identities", err.Error())
 			return
 		}
 		switch len(matches) {
 		case 0:
-			resp.Diagnostics.AddError("Service identity not found", fmt.Sprintf("No service identity is named %q.", name))
+			detail := fmt.Sprintf("No service identity is named %q.", name)
+			if len(others) == 1 {
+				detail += fmt.Sprintf(" Did you mean %q? Names are case-sensitive.", others[0].Name)
+			}
+			resp.Diagnostics.AddError("Service identity not found", detail)
 			return
 		case 1:
 			id = matches[0].UserID
@@ -609,11 +660,10 @@ func (r *ServiceIdentityResource) finishApply(ctx context.Context, id string, pl
 	Set(context.Context, interface{}) diag.Diagnostics
 }, diags *diag.Diagnostics) {
 	found, problems := r.refresh(ctx, id, plan, diags)
-	if diags.HasError() {
-		return
-	}
 	if !found {
-		diags.AddError("Service identity not found", fmt.Sprintf("Service identity %s was not found after it was saved.", id))
+		if !diags.HasError() {
+			diags.AddError("Service identity not found", fmt.Sprintf("Service identity %s was not found after it was saved.", id))
+		}
 		return
 	}
 	diags.Append(state.Set(ctx, plan)...)
@@ -623,8 +673,10 @@ func (r *ServiceIdentityResource) finishApply(ctx context.Context, id string, pl
 }
 
 // refresh reads the service identity into model. Owner and On Behalf Of entries keep the form the
-// prior model (state, or plan after an apply) used for them. It returns false when the identity no
-// longer exists, and the problems found while matching the prior entries against Britive.
+// prior model (state, or plan after an apply) used for them. It returns whether the identity exists,
+// independently of diags: a failed create still saves the identity it created, so Terraform keeps
+// track of it instead of leaving it behind in Britive. It also returns the problems found while
+// matching the prior entries against Britive.
 func (r *ServiceIdentityResource) refresh(ctx context.Context, id string, model *ServiceIdentityResourceModel, diags *diag.Diagnostics) (bool, []string) {
 	si, err := r.client.GetServiceIdentity(id)
 	if err != nil {
@@ -682,7 +734,7 @@ func (r *ServiceIdentityResource) refresh(ctx context.Context, id string, model 
 		case errors.Is(err, britive.ErrNotFound):
 		default:
 			diags.AddError("Failed to read federated settings of service identity", err.Error())
-			return false, nil
+			return true, nil
 		}
 	}
 
@@ -727,7 +779,7 @@ func (r *ServiceIdentityResource) refresh(ctx context.Context, id string, model 
 		model.setEntityList(kind.block, serviceIdentityValueList(ctx, serviceIdentityEntityObjectType, entities, diags))
 	}
 
-	return !diags.HasError(), problems
+	return true, problems
 }
 
 func (m *ServiceIdentityResourceModel) entityList(block string) types.List {
@@ -977,13 +1029,16 @@ func (r *ServiceIdentityResource) federatedToList(ctx context.Context, federated
 	return list
 }
 
-// serviceIdentityAttributeLookup resolves identity attribute names and IDs. The attribute list is
-// fetched once, and only when a name or ID actually needs resolving.
+// serviceIdentityAttributeLookup resolves identity attribute names and IDs and checks a
+// configuration against Britive. The attribute and workload identity provider lists are fetched
+// once each, and only when needed.
 type serviceIdentityAttributeLookup struct {
-	client *britive.Client
-	loaded bool
-	byName map[string]string
-	byID   map[string]string
+	client          *britive.Client
+	loaded          bool
+	byName          map[string]britive.UserAttribute
+	byID            map[string]britive.UserAttribute
+	providersLoaded bool
+	providers       []britive.WorkloadIdentityProvider
 }
 
 func newServiceIdentityAttributeLookup(client *britive.Client) *serviceIdentityAttributeLookup {
@@ -999,26 +1054,30 @@ func (l *serviceIdentityAttributeLookup) load(diags *diag.Diagnostics) bool {
 		diags.AddError("Failed to read identity attributes", err.Error())
 		return false
 	}
-	l.byName = map[string]string{}
-	l.byID = map[string]string{}
+	l.byName = map[string]britive.UserAttribute{}
+	l.byID = map[string]britive.UserAttribute{}
 	for _, a := range attributes {
-		l.byName[a.Name] = a.ID
-		l.byID[a.ID] = a.Name
+		l.byName[a.Name] = a
+		l.byID[a.ID] = a
 	}
 	l.loaded = true
 	return true
 }
 
+// idFor returns the ID of the attribute with exactly this name. Names are case-sensitive: Britive
+// returns its own spelling, so a name in another case would never match the state.
 func (l *serviceIdentityAttributeLookup) idFor(name string, diags *diag.Diagnostics) string {
 	if !l.load(diags) {
 		return ""
 	}
-	if id, ok := l.byName[name]; ok {
-		return id
+	if a, ok := l.byName[name]; ok {
+		return a.ID
 	}
-	for n, id := range l.byName {
+	for n := range l.byName {
 		if strings.EqualFold(n, name) {
-			return id
+			diags.AddError("Identity attribute not found",
+				fmt.Sprintf("No identity attribute is named %q. Did you mean %q? Attribute names are case-sensitive.", name, n))
+			return ""
 		}
 	}
 	diags.AddError("Identity attribute not found", fmt.Sprintf("No identity attribute is named %q.", name))
@@ -1029,10 +1088,129 @@ func (l *serviceIdentityAttributeLookup) nameFor(id string, diags *diag.Diagnost
 	if !l.load(diags) {
 		return id
 	}
-	if name, ok := l.byID[id]; ok {
-		return name
+	if a, ok := l.byID[id]; ok {
+		return a.Name
 	}
 	return id
+}
+
+func (l *serviceIdentityAttributeLookup) provider(id int64, diags *diag.Diagnostics) (*britive.WorkloadIdentityProvider, bool) {
+	if !l.providersLoaded {
+		providers, err := l.client.GetWorkloadIdentityProviders()
+		if err != nil {
+			diags.AddError("Failed to read workload identity providers", err.Error())
+			return nil, false
+		}
+		l.providers = providers
+		l.providersLoaded = true
+	}
+	for i := range l.providers {
+		if l.providers[i].ID == id {
+			return &l.providers[i], true
+		}
+	}
+	return nil, true
+}
+
+// validate checks built requests against Britive before anything is created or changed. Britive
+// would reject most of these only after the identity exists, or store data that breaks the
+// attribute's own rules.
+func (l *serviceIdentityAttributeLookup) validate(update britive.ServiceIdentityUpdateRequest, federated *britive.ServiceIdentityFederatedRequest, diags *diag.Diagnostics) {
+	if !l.load(diags) {
+		return
+	}
+	attributePath := path.Root("attribute")
+	customCounts := map[string]int{}
+	for _, a := range update.Attributes {
+		customCounts[a.AttributeID]++
+	}
+	for _, id := range serviceIdentitySortedKeys(customCounts) {
+		a := l.byID[id]
+		if len(a.IdentityTypes) > 0 && !serviceIdentityContains(a.IdentityTypes, britive.ServiceIdentityUserType) {
+			diags.AddAttributeError(attributePath, "Attribute not available for service identities",
+				fmt.Sprintf("Identity attribute %q can be used by %s identities only, not by service identities.", a.Name, strings.Join(a.IdentityTypes, ", ")))
+		}
+	}
+
+	if federated == nil {
+		return
+	}
+	federatedPath := path.Root("federated").AtListIndex(0)
+	provider, ok := l.provider(federated.IdpID, diags)
+	if !ok {
+		return
+	}
+	if provider == nil {
+		available := make([]string, 0, len(l.providers))
+		for _, p := range l.providers {
+			available = append(available, fmt.Sprintf("%s (%d)", p.Name, p.ID))
+		}
+		diags.AddAttributeError(federatedPath.AtName("identity_provider_id"), "Workload identity provider not found",
+			fmt.Sprintf("No workload identity provider has the ID %d. Available: %s.", federated.IdpID, strings.Join(available, ", ")))
+		return
+	}
+
+	mapped := map[string]bool{}
+	mappedNames := make([]string, 0, len(provider.AttributesMap))
+	for _, m := range provider.AttributesMap {
+		mapped[m.UserAttr] = true
+		mappedNames = append(mappedNames, fmt.Sprintf("%q", l.nameFor(m.UserAttr, diags)))
+	}
+	sort.Strings(mappedNames)
+	mapsText := "no attributes; configure its attribute mappings in Britive first"
+	if len(mappedNames) > 0 {
+		mapsText = strings.Join(mappedNames, ", ")
+	}
+
+	mappingPath := federatedPath.AtName("mapping_attribute")
+	configured := map[string]bool{}
+	for _, m := range federated.MappingAttributes {
+		configured[m.AttrID] = true
+		a := l.byID[m.AttrID]
+		if !mapped[m.AttrID] {
+			diags.AddAttributeError(mappingPath, "Attribute not mapped by the workload identity provider",
+				fmt.Sprintf("Workload identity provider %q does not map attribute %q. It maps: %s.", provider.Name, a.Name, mapsText))
+		}
+		if !a.MultiValued && len(m.Values) > 1 {
+			diags.AddAttributeError(mappingPath, "Single-valued attribute has several values",
+				fmt.Sprintf("Identity attribute %q is single-valued but mapping_attribute gives it %d values. Keep one.", a.Name, len(m.Values)))
+		}
+		if customCounts[m.AttrID] > 0 {
+			diags.AddAttributeError(attributePath, "Attribute set twice",
+				fmt.Sprintf("Identity attribute %q is set in an attribute block and in federated.mapping_attribute. Britive stores mapping values as identity attributes, so set it only in mapping_attribute.", a.Name))
+		}
+	}
+	for _, m := range provider.AttributesMap {
+		if !configured[m.UserAttr] {
+			diags.AddAttributeError(mappingPath, "Mapped attribute missing",
+				fmt.Sprintf("Workload identity provider %q maps attribute %q, so federated needs a mapping_attribute block for it.", provider.Name, l.nameFor(m.UserAttr, diags)))
+		}
+	}
+}
+
+func serviceIdentitySortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func serviceIdentityContains(list []string, value string) bool {
+	for _, v := range list {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+
+// serviceIdentityFullyKnown reports whether a value holds no unknown parts, so it can be checked
+// against Britive at plan time.
+func serviceIdentityFullyKnown(ctx context.Context, v attr.Value) bool {
+	tfValue, err := v.ToTerraformValue(ctx)
+	return err == nil && tfValue.IsFullyKnown()
 }
 
 func serviceIdentityEntitiesFromList(ctx context.Context, list types.List, diags *diag.Diagnostics) []ServiceIdentityEntityModel {
@@ -1108,10 +1286,11 @@ func serviceIdentityStringSet(v types.String) bool {
 	return !v.IsNull() && !v.IsUnknown() && v.ValueString() != ""
 }
 
-// serviceIdentityOptionalString keeps an optional field null when Britive returns an empty value
-// and the prior value was null, so an unset field does not show as a change from null to "".
+// serviceIdentityOptionalString reads an optional field. Britive returns "" for a field that is
+// not set; that is null unless the configuration set "" explicitly, so neither an unset field nor
+// one cleared outside Terraform shows as a change between null and "".
 func serviceIdentityOptionalString(value string, prior types.String) types.String {
-	if value == "" && (prior.IsNull() || prior.IsUnknown()) {
+	if value == "" && (prior.IsNull() || prior.IsUnknown() || prior.ValueString() != "") {
 		return types.StringNull()
 	}
 	return types.StringValue(value)

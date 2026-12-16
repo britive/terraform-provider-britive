@@ -182,14 +182,18 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 	id := config.ServiceIdentityID.ValueString()
 	if !config.Name.IsNull() && !config.Name.IsUnknown() {
 		name := config.Name.ValueString()
-		matches, err := d.client.GetServiceIdentitiesByName(name)
+		matches, others, err := d.client.FindServiceIdentitiesByName(name)
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to search service identities", err.Error())
 			return
 		}
 		switch len(matches) {
 		case 0:
-			resp.Diagnostics.AddError("Service identity not found", fmt.Sprintf("No service identity is named %q.", name))
+			detail := fmt.Sprintf("No service identity is named %q.", name)
+			if len(others) == 1 {
+				detail += fmt.Sprintf(" Did you mean %q? Names are case-sensitive.", others[0].Name)
+			}
+			resp.Diagnostics.AddError("Service identity not found", detail)
 			return
 		case 1:
 			id = matches[0].UserID
@@ -258,13 +262,24 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 	// For a Federated identity Britive also lists the mapping values as identity attributes; they
 	// are returned under federated.mapping_attribute only.
 	mappingValues := map[string]map[string]bool{}
+	var attributeNames map[string]string
+	loadNames := func() bool {
+		if attributeNames != nil {
+			return true
+		}
+		names, err := d.attributeNames()
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to read identity attributes", err.Error())
+			return false
+		}
+		attributeNames = names
+		return true
+	}
 	if serviceIdentityType == britive.ServiceIdentityTypeFederated {
 		federated, err := d.client.GetServiceIdentityFederated(si.UserID)
 		switch {
 		case err == nil:
-			attributeNames, err := d.attributeNames()
-			if err != nil {
-				resp.Diagnostics.AddError("Failed to read identity attributes", err.Error())
+			if !loadNames() {
 				return
 			}
 			block := ServiceIdentityFederatedDataModel{
@@ -310,8 +325,17 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 		if mappingValues[a.AttributeID][a.AttributeValue] {
 			continue
 		}
+		name := a.AttributeName
+		if name == "" {
+			if !loadNames() {
+				return
+			}
+			if name = attributeNames[a.AttributeID]; name == "" {
+				name = a.AttributeID
+			}
+		}
 		state.Attributes = append(state.Attributes, ServiceIdentityAttributeDataModel{
-			Name:  types.StringValue(a.AttributeName),
+			Name:  types.StringValue(name),
 			Value: types.StringValue(a.AttributeValue),
 		})
 	}

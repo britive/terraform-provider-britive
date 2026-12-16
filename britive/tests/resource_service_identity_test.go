@@ -15,17 +15,40 @@ import (
 )
 
 // Fixtures that must exist on the test tenant and must never be deleted:
-//   - serviceIdentityTestUsername: an existing user, used as owner and On Behalf Of user.
-//   - serviceIdentityTestAttribute: an identity attribute that service identities can use.
+//   - serviceIdentityTestUsername: an existing user, used as owner and On Behalf Of user
+//     (BRITIVE_TEST_SERVICE_IDENTITY_USERNAME, default britiveprovideracceptancetest).
+//   - serviceIdentityTestAttribute: a single-valued identity attribute service identities can use.
+//   - BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE: a multi-valued one; tests that need it
+//     are skipped when it is not set.
 //
 // The federated tests also need a workload identity provider and one of its mapping attributes,
 // named by BRITIVE_TEST_WORKLOAD_IDP_NAME and BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE; they are
 // skipped when those are not set.
 const (
-	serviceIdentityTestUsername  = "britiveprovideracceptancetest"
 	serviceIdentityTestAttribute = "Manager Id"
 	serviceIdentityResourceType  = "britive_service_identity"
 )
+
+// serviceIdentityTestUsername is the fixture user; BRITIVE_TEST_SERVICE_IDENTITY_USERNAME overrides
+// it on tenants without the default one.
+var serviceIdentityTestUsername = testAccEnvOrDefault("BRITIVE_TEST_SERVICE_IDENTITY_USERNAME", "britiveprovideracceptancetest")
+
+func testAccEnvOrDefault(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// testAccMultiValuedAttribute returns a multi-valued identity attribute that service identities
+// can use, named by BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE, or skips the test.
+func testAccMultiValuedAttribute(t *testing.T) string {
+	name := os.Getenv("BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE")
+	if name == "" {
+		t.Skip("BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE not set; skipping test that needs a multi-valued attribute")
+	}
+	return name
+}
 
 // testAccServiceIdentityError matches an error message whose words Terraform may have wrapped
 // onto several lines.
@@ -305,6 +328,7 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 	name := "AT_Britive_Service_Identity_Multi"
 	resourceName := "britive_service_identity.multi"
 	client := testAccServiceIdentityClient()
+	multiValued := testAccMultiValuedAttribute(t)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
@@ -333,14 +357,14 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 						name  = %[3]q
 						value = "value-b"
 					}
-				}`, name, serviceIdentityTestUsername, serviceIdentityTestAttribute),
+				}`, name, serviceIdentityTestUsername, multiValued),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckBritiveServiceIdentityExists(resourceName),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttr(resourceName, "delegate_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "2"),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "value-a"}),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "value-b"}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": multiValued, "value": "value-a"}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": multiValued, "value": "value-b"}),
 				),
 			},
 		},
@@ -833,6 +857,7 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Attributes"
 	resourceName := "britive_service_identity.attributes"
 	client := testAccServiceIdentityClient()
+	multiValued := testAccMultiValuedAttribute(t)
 	var id string
 
 	config := func(values ...string) string {
@@ -842,7 +867,7 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 			attribute {
 				name  = %q
 				value = %q
-			}`, serviceIdentityTestAttribute, v)
+			}`, multiValued, v)
 		}
 		return fmt.Sprintf(`
 		resource "britive_service_identity" "attributes" {
@@ -857,7 +882,7 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 		}
 		for _, v := range values {
 			checks = append(checks, resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*",
-				map[string]string{"name": serviceIdentityTestAttribute, "value": v}))
+				map[string]string{"name": multiValued, "value": v}))
 		}
 		return resource.ComposeTestCheckFunc(checks...)
 	}

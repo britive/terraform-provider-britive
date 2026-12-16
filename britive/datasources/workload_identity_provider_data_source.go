@@ -64,7 +64,7 @@ func (d *WorkloadIdentityProviderDataSource) Schema(_ context.Context, _ datasou
 			"idp_type":          schema.StringAttribute{Computed: true, Description: "The provider type, for example AWS or OIDC."},
 			"description":       schema.StringAttribute{Computed: true, Description: "The description."},
 			"validation_window": schema.Int64Attribute{Computed: true, Description: "Time in seconds during which Britive accepts a workload token after it is issued."},
-			"max_duration":      schema.Int64Attribute{Computed: true, Description: "Maximum token duration in seconds."},
+			"max_duration":      schema.Int64Attribute{Computed: true, Description: "Maximum token duration in hours, as shown in the Britive UI. Note: token_duration of britive_service_identity is in seconds."},
 			"attributes_map": schema.ListNestedAttribute{
 				Computed:    true,
 				Description: "Attributes the provider can match on.",

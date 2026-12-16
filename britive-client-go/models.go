@@ -277,6 +277,9 @@ type UserAttribute struct {
 	DataType    string `json:"dataType"`
 	MultiValued bool   `json:"multiValued"`
 	BuiltIn     bool   `json:"builtIn"`
+	// IdentityTypes lists the identity types that can use the attribute, for example User,
+	// ServiceIdentity or Tag. Empty when Britive does not return it.
+	IdentityTypes []string `json:"identityTypes,omitempty"`
 }
 
 // SessionAttribute - godoc
