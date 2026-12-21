@@ -5,12 +5,20 @@ FEATURES:
 * **New Data Source:** `data.britive_service_identity` : Look up a Federated service identity by name or ID. Static service identities are not supported.
 * **New Data Source:** `data.britive_workload_identity_provider` : Look up a workload identity provider by name, for the `federated` block of `britive_service_identity`.
 
+## 3.0.7
+
+NOTES:
+* Upgrade from 3.0.6 if you use the `britive_resource_manager_broker_pool_token` ephemeral resource. Version 3.0.6 reads the token value from the broker pool token list. Britive has removed token values from that list, and since that change 3.0.6 returns an empty `token_value` without an error, so brokers that receive it fail to join the pool. Version 3.0.7 reads the token by name instead. To keep 3.0.6 out of your configuration, use a version constraint such as `version = ">= 3.0.7"` or `version = "~> 3.0, != 3.0.6"`. The other resources and data sources in 3.0.6 are not affected.
+
+BUG FIXES:
+* `britive_resource_manager_broker_pool_token`: Reads the token value with the single-token API call. After a Britive API change, the token list no longer returns token values, so 3.0.6 returned an empty `token_value`. An empty value now fails with a clear error.
+
 ## 3.0.6
 
 FEATURES:
 * **New Resource:** `britive_resource_manager_broker_pool` : Create, update, and manage resource manager broker pools and their tokens (`ACTIVE`/`INACTIVE`). Token values are never stored in state.
 * **New Resource:** `britive_resource_manager_broker_pool_labels` : Manage the resource labels of a broker pool.
-* **New Ephemeral Resource:** `britive_resource_manager_broker_pool_token` : Read a broker pool token's value without storing it in state. Requires Terraform 1.10 or later.
+* **New Ephemeral Resource:** `britive_resource_manager_broker_pool_token` : Read a broker pool token's value without storing it in state. Requires Terraform 1.10 or later. **Use 3.0.7 or later:** in 3.0.6 this resource returns an empty `token_value` after a Britive API change (see 3.0.7).
 * **New Data Source:** `data.britive_resource_manager_broker_pool` : Look up a broker pool by name, with its settings, brokers, resources and tokens.
 * **New Data Source:** `data.britive_saml_metadata` : Get the tenant's SAML metadata XML and certificates, for example to onboard AWS with `aws_iam_saml_provider`.
 
