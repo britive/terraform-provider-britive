@@ -216,19 +216,44 @@ func (c *Client) GetBrokerPoolTokens(poolID string) ([]RemoteBrokerPoolToken, er
 	return tokens, nil
 }
 
-// GetBrokerPoolToken returns one token of a broker pool by name. Returns ErrNotFound when the
-// pool or the token does not exist.
+// GetBrokerPoolToken returns one token of a broker pool by name, including its value. The
+// list call (GetBrokerPoolTokens) no longer returns token values, so this reads the single
+// token. Returns ErrNotFound when the pool or the token does not exist.
+// Calls: GET token, plus GET tokens when that call fails, to tell a missing token from an
+// API error.
 func (c *Client) GetBrokerPoolToken(poolID, tokenName string) (*RemoteBrokerPoolToken, error) {
-	tokens, err := c.GetBrokerPoolTokens(poolID)
+	req, err := http.NewRequest("GET", c.brokerPoolURL(poolID, "tokens", tokenName), nil)
 	if err != nil {
 		return nil, err
 	}
-	for i := range tokens {
-		if tokens[i].TokenName == tokenName {
-			return &tokens[i], nil
+
+	body, err := c.Do(req)
+	if err = poolGone(err); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, err
 		}
+		// The API's response for a missing token is not known, so check the list: a token
+		// that is not there is ErrNotFound, otherwise the original error is returned.
+		tokens, listErr := c.GetBrokerPoolTokens(poolID)
+		if listErr != nil {
+			return nil, err
+		}
+		for i := range tokens {
+			if tokens[i].TokenName == tokenName {
+				return nil, err
+			}
+		}
+		return nil, ErrNotFound
 	}
-	return nil, ErrNotFound
+
+	token := &RemoteBrokerPoolToken{}
+	if err := json.Unmarshal(body, token); err != nil {
+		return nil, err
+	}
+	if token.TokenName == emptyString {
+		token.TokenName = tokenName
+	}
+	return token, nil
 }
 
 // CreateBrokerPoolToken creates a token in a broker pool. The API always creates new tokens
