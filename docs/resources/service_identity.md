@@ -3,25 +3,46 @@ subcategory: "Identity Management"
 layout: "britive"
 page_title: "britive_service_identity Resource - britive"
 description: |-
-  Manages a Britive service identity.
+  Manages a Federated Britive service identity.
 ---
 
 # britive_service_identity Resource
 
-This resource manages a Britive service identity: its details, owners, On Behalf Of entries, custom attributes, status, and federated settings.
+This resource manages a Federated Britive service identity: its details, owners, On Behalf Of entries, custom attributes, status, and federated settings. A Federated service identity signs in with a token from a workload identity provider (OIDC or AWS), so there is no Britive token to create or store.
 
-A service identity signs in in one of two ways:
-
-* **Static** – with a Britive API token. This is the default when no `federated` block is set.
-* **Federated** – with a token from a workload identity provider (OIDC or AWS), when a `federated` block is set.
-
--> **Note:** Terraform does not create, store or read the static token. Britive returns a token value only once, when the token is created, so it can never be read again. Create or reset the token in the Britive UI when it is needed. Terraform only reads the token's validity, expiry and status, and creating or resetting a token in the UI does not cause a Terraform change.
+~> **Note:** Only Federated service identities are supported. Every `britive_service_identity` needs a `federated` block; a configuration without one is rejected during plan. Static service identities, which sign in with a Britive API token, cannot be created, converted to or imported with Terraform.
 
 ## Example Usage
 
-### Static service identity
+### Federated service identity
 
 ```hcl
+data "britive_workload_identity_provider" "aws" {
+  name = "AWS"
+}
+
+resource "britive_service_identity" "workload" {
+  name = "lambda-reporting"
+
+  federated {
+    identity_provider_id = data.britive_workload_identity_provider.aws.id
+    token_duration       = 300
+
+    mapping_attribute {
+      name   = "AWSUserId"
+      values = ["AROAEXAMPLEID:session"]
+    }
+  }
+}
+```
+
+### With owners, On Behalf Of entries and custom attributes
+
+```hcl
+data "britive_workload_identity_provider" "github" {
+  name = "GitHub-Actions"
+}
+
 resource "britive_service_identity" "ci" {
   name         = "ci-pipeline-deployer"
   description  = "Deploys from the CI pipeline"
@@ -49,26 +70,14 @@ resource "britive_service_identity" "ci" {
     name  = "Manager Id"
     value = "mgr-001"
   }
-}
-```
-
-### Federated service identity
-
-```hcl
-data "britive_workload_identity_provider" "aws" {
-  name = "AWS"
-}
-
-resource "britive_service_identity" "workload" {
-  name = "lambda-reporting"
 
   federated {
-    identity_provider_id = data.britive_workload_identity_provider.aws.id
-    token_duration       = 300
+    identity_provider_id = data.britive_workload_identity_provider.github.id
+    token_duration       = 900
 
     mapping_attribute {
-      name   = "AWSUserId"
-      values = ["AROAEXAMPLEID:session"]
+      name   = "repository"
+      values = ["my-org/my-repo"]
     }
   }
 }
@@ -113,7 +122,7 @@ The following arguments are supported:
   * `name` - (Required) The attribute name, for example `Manager Id`. Case-sensitive.
   * `value` - (Required) The attribute value.
 
-* `federated` - (Optional) Federated settings. Only one block is allowed. Each block supports:
+* `federated` - (Required) Federated settings. Exactly one block. Each block supports:
   * `identity_provider_id` - (Required) The ID of the workload identity provider. Use the `britive_workload_identity_provider` data source.
   * `token_duration` - (Required) Token validity in seconds. Note that the provider's `max_duration` is in hours.
   * `mapping_attribute` - (Required) Attributes used to match the workload token. One block per attribute, and exactly one for each attribute the workload identity provider maps (its `attributes_map`). Each block supports:
@@ -134,14 +143,15 @@ Each entry is saved in the state in the same form as its block, so the plan show
 
 ### Federated settings
 
-* Adding a `federated` block makes a Static identity Federated.
-* Removing the `federated` block deletes the federated settings. The identity becomes Static with no token, and keeps its ID, owners, On Behalf Of entries, attributes and profile assignments. Create a token in the Britive UI if one is needed.
-* For a Federated identity, Britive also stores the mapping values as identity attributes. They are shown only under `federated.mapping_attribute`, not as `attribute` blocks, so an attribute cannot be set both in an `attribute` block and in `mapping_attribute`.
+* The `federated` block cannot be removed: that would make the identity Static, which is not supported. To stop managing the identity, destroy it or remove it from the state.
+* If the federated settings are removed outside Terraform (the identity becomes Static), the next plan shows the `federated` block being added again, and apply makes the identity Federated again with its configured attributes.
+* Britive also stores the mapping values as identity attributes. They are shown only under `federated.mapping_attribute`, not as `attribute` blocks, so an attribute cannot be set both in an `attribute` block and in `mapping_attribute`.
 
 ### Checks during plan
 
 The provider checks the configuration against Britive during plan, so these problems are reported before anything is created or changed:
 
+* a missing `federated` block (a Static service identity);
 * an attribute or mapping attribute name that does not exist (names are case-sensitive; a name in another case gets a suggestion);
 * an attribute that Britive does not allow for service identities;
 * several values for a single-valued attribute in `mapping_attribute`;
@@ -161,14 +171,6 @@ In addition to the above arguments, the following attributes are exported:
 
 * `id` - The service identity ID.
 
-* `service_identity_type` - `Static` or `Federated`.
-
-* `token_expiration_days` - Static only. Read from Britive; unchanged in plans while the identity stays Static and keeps its `disabled` value. Validity in days of the token created in the Britive UI. Empty if no token exists.
-
-* `token_expires_on` - Static only. Token expiry date and time. Empty if no token exists.
-
-* `token_status` - Static only. `Active` or `Inactive`. Empty if no token exists.
-
 ## Import
 
 You can import a service identity using any of these accepted formats:
@@ -179,4 +181,4 @@ terraform import britive_service_identity.ci service-identities/name/{{service_i
 terraform import britive_service_identity.ci {{service_identity_id}}
 ```
 
-Import does not change an existing token. Owner and On Behalf Of entries are imported with `id`; if your configuration uses `name` for them, the first plan after import shows a change, which an apply resolves.
+Only a Federated service identity can be imported; importing a Static one fails with an error. Owner and On Behalf Of entries are imported with `id`; if your configuration uses `name` for them, the first plan after import shows a change, which an apply resolves.

@@ -26,30 +26,26 @@ func NewServiceIdentityDataSource() datasource.DataSource {
 	return &ServiceIdentityDataSource{}
 }
 
-// ServiceIdentityDataSource reads an existing service identity by exact name or by ID. It returns
-// every non-sensitive field; Britive never returns a token value, so none is exposed.
+// ServiceIdentityDataSource reads an existing Federated service identity by exact name or by ID.
+// Static service identities, which use a Britive API token, are not supported: reading one fails.
 type ServiceIdentityDataSource struct {
 	client *britive.Client
 }
 
 type ServiceIdentityDataSourceModel struct {
-	ID                  types.String                        `tfsdk:"id"`
-	Name                types.String                        `tfsdk:"name"`
-	ServiceIdentityID   types.String                        `tfsdk:"service_identity_id"`
-	Description         types.String                        `tfsdk:"description"`
-	BusinessUse         types.String                        `tfsdk:"business_use"`
-	Category            types.String                        `tfsdk:"category"`
-	Disabled            types.Bool                          `tfsdk:"disabled"`
-	ServiceIdentityType types.String                        `tfsdk:"service_identity_type"`
-	TokenExpirationDays types.Int64                         `tfsdk:"token_expiration_days"`
-	TokenExpiresOn      types.String                        `tfsdk:"token_expires_on"`
-	TokenStatus         types.String                        `tfsdk:"token_status"`
-	OwnerUsers          []ServiceIdentityEntityDataModel    `tfsdk:"owner_user"`
-	OwnerTags           []ServiceIdentityEntityDataModel    `tfsdk:"owner_tag"`
-	DelegateUsers       []ServiceIdentityEntityDataModel    `tfsdk:"delegate_user"`
-	DelegateTags        []ServiceIdentityEntityDataModel    `tfsdk:"delegate_tag"`
-	Attributes          []ServiceIdentityAttributeDataModel `tfsdk:"attribute"`
-	Federated           []ServiceIdentityFederatedDataModel `tfsdk:"federated"`
+	ID                types.String                        `tfsdk:"id"`
+	Name              types.String                        `tfsdk:"name"`
+	ServiceIdentityID types.String                        `tfsdk:"service_identity_id"`
+	Description       types.String                        `tfsdk:"description"`
+	BusinessUse       types.String                        `tfsdk:"business_use"`
+	Category          types.String                        `tfsdk:"category"`
+	Disabled          types.Bool                          `tfsdk:"disabled"`
+	OwnerUsers        []ServiceIdentityEntityDataModel    `tfsdk:"owner_user"`
+	OwnerTags         []ServiceIdentityEntityDataModel    `tfsdk:"owner_tag"`
+	DelegateUsers     []ServiceIdentityEntityDataModel    `tfsdk:"delegate_user"`
+	DelegateTags      []ServiceIdentityEntityDataModel    `tfsdk:"delegate_tag"`
+	Attributes        []ServiceIdentityAttributeDataModel `tfsdk:"attribute"`
+	Federated         []ServiceIdentityFederatedDataModel `tfsdk:"federated"`
 }
 
 type ServiceIdentityEntityDataModel struct {
@@ -94,7 +90,7 @@ func (d *ServiceIdentityDataSource) Schema(_ context.Context, _ datasource.Schem
 	exactlyOne := stringvalidator.ExactlyOneOf(path.MatchRoot("name"), path.MatchRoot("service_identity_id"))
 
 	resp.Schema = schema.Schema{
-		Description: "Retrieves an existing Britive service identity by exact name or by ID. The token value is never returned.",
+		Description: "Retrieves an existing Federated Britive service identity by exact name or by ID. Static service identities are not supported.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -112,18 +108,14 @@ func (d *ServiceIdentityDataSource) Schema(_ context.Context, _ datasource.Schem
 				Description: "The service identity ID. Set name or service_identity_id.",
 				Validators:  []validator.String{stringvalidator.LengthAtLeast(1), exactlyOne},
 			},
-			"description":           schema.StringAttribute{Computed: true, Description: "The description."},
-			"business_use":          schema.StringAttribute{Computed: true, Description: "What the service identity is used for."},
-			"category":              schema.StringAttribute{Computed: true, Description: "The category."},
-			"disabled":              schema.BoolAttribute{Computed: true, Description: "true if the service identity is disabled."},
-			"service_identity_type": schema.StringAttribute{Computed: true, Description: "Static or Federated."},
-			"token_expiration_days": schema.Int64Attribute{Computed: true, Description: "Static only. Token validity in days. Empty if no token exists."},
-			"token_expires_on":      schema.StringAttribute{Computed: true, Description: "Static only. Token expiry date and time. Empty if no token exists."},
-			"token_status":          schema.StringAttribute{Computed: true, Description: "Static only. Active or Inactive. Empty if no token exists."},
-			"owner_user":            entityAttribute("Users that own the service identity."),
-			"owner_tag":             entityAttribute("Tags that own the service identity."),
-			"delegate_user":         entityAttribute("On Behalf Of users."),
-			"delegate_tag":          entityAttribute("On Behalf Of tags."),
+			"description":   schema.StringAttribute{Computed: true, Description: "The description."},
+			"business_use":  schema.StringAttribute{Computed: true, Description: "What the service identity is used for."},
+			"category":      schema.StringAttribute{Computed: true, Description: "The category."},
+			"disabled":      schema.BoolAttribute{Computed: true, Description: "true if the service identity is disabled."},
+			"owner_user":    entityAttribute("Users that own the service identity."),
+			"owner_tag":     entityAttribute("Tags that own the service identity."),
+			"delegate_user": entityAttribute("On Behalf Of users."),
+			"delegate_tag":  entityAttribute("On Behalf Of tags."),
 			"attribute": schema.SetNestedAttribute{
 				Computed:    true,
 				Description: "Custom attributes, one entry per value.",
@@ -136,7 +128,7 @@ func (d *ServiceIdentityDataSource) Schema(_ context.Context, _ datasource.Schem
 			},
 			"federated": schema.ListNestedAttribute{
 				Computed:    true,
-				Description: "Federated settings. Empty for a Static service identity.",
+				Description: "Federated settings (one entry).",
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"identity_provider_id":   schema.StringAttribute{Computed: true, Description: "The workload identity provider ID."},
@@ -214,53 +206,31 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 		resp.Diagnostics.AddError("Failed to read service identity", err.Error())
 		return
 	}
+	if si.ServiceIdentityType != britive.ServiceIdentityTypeFederated {
+		resp.Diagnostics.AddError("Static service identity not supported",
+			fmt.Sprintf("Service identity %q (%s) is Static. The britive_service_identity data source reads Federated service identities only; "+
+				"Static service identities, which use a Britive API token, are not supported.", si.Name, si.UserID))
+		return
+	}
 
 	state := ServiceIdentityDataSourceModel{
-		ID:                  types.StringValue(si.UserID),
-		Name:                types.StringValue(si.Name),
-		ServiceIdentityID:   types.StringValue(si.UserID),
-		Description:         types.StringValue(si.Description),
-		BusinessUse:         types.StringValue(si.BusinessUse),
-		Category:            types.StringValue(si.Category),
-		Disabled:            types.BoolValue(strings.EqualFold(si.Status, "inactive")),
-		TokenExpirationDays: types.Int64Null(),
-		TokenExpiresOn:      types.StringNull(),
-		TokenStatus:         types.StringNull(),
-		OwnerUsers:          []ServiceIdentityEntityDataModel{},
-		OwnerTags:           []ServiceIdentityEntityDataModel{},
-		DelegateUsers:       []ServiceIdentityEntityDataModel{},
-		DelegateTags:        []ServiceIdentityEntityDataModel{},
-		Attributes:          []ServiceIdentityAttributeDataModel{},
-		Federated:           []ServiceIdentityFederatedDataModel{},
+		ID:                types.StringValue(si.UserID),
+		Name:              types.StringValue(si.Name),
+		ServiceIdentityID: types.StringValue(si.UserID),
+		Description:       types.StringValue(si.Description),
+		BusinessUse:       types.StringValue(si.BusinessUse),
+		Category:          types.StringValue(si.Category),
+		Disabled:          types.BoolValue(strings.EqualFold(si.Status, "inactive")),
+		OwnerUsers:        []ServiceIdentityEntityDataModel{},
+		OwnerTags:         []ServiceIdentityEntityDataModel{},
+		DelegateUsers:     []ServiceIdentityEntityDataModel{},
+		DelegateTags:      []ServiceIdentityEntityDataModel{},
+		Attributes:        []ServiceIdentityAttributeDataModel{},
+		Federated:         []ServiceIdentityFederatedDataModel{},
 	}
 
-	serviceIdentityType := si.ServiceIdentityType
-	if serviceIdentityType == "" {
-		serviceIdentityType = britive.ServiceIdentityTypeStatic
-	}
-	state.ServiceIdentityType = types.StringValue(serviceIdentityType)
-
-	if serviceIdentityType != britive.ServiceIdentityTypeFederated {
-		token, err := d.client.GetServiceIdentityToken(si.UserID)
-		switch {
-		case err == nil:
-			if token.TokenExpirationDays > 0 {
-				state.TokenExpirationDays = types.Int64Value(token.TokenExpirationDays)
-			}
-			if token.ExpiresOn != "" {
-				state.TokenExpiresOn = types.StringValue(token.ExpiresOn)
-			}
-			if token.Status != "" {
-				state.TokenStatus = types.StringValue(token.Status)
-			}
-		case errors.Is(err, britive.ErrNotFound):
-		default:
-			log.Printf("[WARN] Could not read token details of service identity %s: %v", si.UserID, err)
-		}
-	}
-
-	// For a Federated identity Britive also lists the mapping values as identity attributes; they
-	// are returned under federated.mapping_attribute only.
+	// Britive also lists the mapping values as identity attributes; they are returned under
+	// federated.mapping_attribute only.
 	mappingValues := map[string]map[string]bool{}
 	var attributeNames map[string]string
 	loadNames := func() bool {
@@ -275,50 +245,48 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 		attributeNames = names
 		return true
 	}
-	if serviceIdentityType == britive.ServiceIdentityTypeFederated {
-		federated, err := d.client.GetServiceIdentityFederated(si.UserID)
-		switch {
-		case err == nil:
-			if !loadNames() {
-				return
-			}
-			block := ServiceIdentityFederatedDataModel{
-				IdentityProviderID:   types.StringNull(),
-				IdentityProviderName: types.StringNull(),
-				TokenDuration:        types.Int64Value(federated.TokenDuration),
-				MappingAttributes:    []ServiceIdentityMappingAttributeDataModel{},
-			}
-			if federated.Idp != nil {
-				block.IdentityProviderID = types.StringValue(strconv.FormatInt(federated.Idp.ID, 10))
-				block.IdentityProviderName = types.StringValue(federated.Idp.Name)
-			}
-			for _, m := range federated.MappingAttributes {
-				if mappingValues[m.AttrID] == nil {
-					mappingValues[m.AttrID] = map[string]bool{}
-				}
-				values := []types.String{}
-				for _, v := range m.Values {
-					if v == "" {
-						continue
-					}
-					mappingValues[m.AttrID][v] = true
-					values = append(values, types.StringValue(v))
-				}
-				name := attributeNames[m.AttrID]
-				if name == "" {
-					name = m.AttrID
-				}
-				block.MappingAttributes = append(block.MappingAttributes, ServiceIdentityMappingAttributeDataModel{
-					Name:   types.StringValue(name),
-					Values: values,
-				})
-			}
-			state.Federated = append(state.Federated, block)
-		case errors.Is(err, britive.ErrNotFound):
-		default:
-			resp.Diagnostics.AddError("Failed to read federated settings of service identity", err.Error())
+	federated, err := d.client.GetServiceIdentityFederated(si.UserID)
+	switch {
+	case err == nil:
+		if !loadNames() {
 			return
 		}
+		block := ServiceIdentityFederatedDataModel{
+			IdentityProviderID:   types.StringNull(),
+			IdentityProviderName: types.StringNull(),
+			TokenDuration:        types.Int64Value(federated.TokenDuration),
+			MappingAttributes:    []ServiceIdentityMappingAttributeDataModel{},
+		}
+		if federated.Idp != nil {
+			block.IdentityProviderID = types.StringValue(strconv.FormatInt(federated.Idp.ID, 10))
+			block.IdentityProviderName = types.StringValue(federated.Idp.Name)
+		}
+		for _, m := range federated.MappingAttributes {
+			if mappingValues[m.AttrID] == nil {
+				mappingValues[m.AttrID] = map[string]bool{}
+			}
+			values := []types.String{}
+			for _, v := range m.Values {
+				if v == "" {
+					continue
+				}
+				mappingValues[m.AttrID][v] = true
+				values = append(values, types.StringValue(v))
+			}
+			name := attributeNames[m.AttrID]
+			if name == "" {
+				name = m.AttrID
+			}
+			block.MappingAttributes = append(block.MappingAttributes, ServiceIdentityMappingAttributeDataModel{
+				Name:   types.StringValue(name),
+				Values: values,
+			})
+		}
+		state.Federated = append(state.Federated, block)
+	case errors.Is(err, britive.ErrNotFound):
+	default:
+		resp.Diagnostics.AddError("Failed to read federated settings of service identity", err.Error())
+		return
 	}
 
 	for _, a := range si.Attributes {

@@ -174,35 +174,6 @@ func (c *Client) SetServiceIdentityDisabled(serviceIdentityID string, disabled b
 	return nil
 }
 
-// GetServiceIdentityToken returns the token details (never the value) of a Static service
-// identity. It returns ErrNotFound when the identity has no token.
-func (c *Client) GetServiceIdentityToken(serviceIdentityID string) (*ServiceIdentityToken, error) {
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/users/%s/tokens", c.APIBaseURL, url.PathEscape(serviceIdentityID)), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := c.Do(req)
-	if err != nil {
-		if errors.Is(err, ErrNoContent) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	if strings.TrimSpace(string(body)) == emptyString || strings.TrimSpace(string(body)) == "null" {
-		return nil, ErrNotFound
-	}
-
-	token := &ServiceIdentityToken{}
-	if err := json.Unmarshal(body, token); err != nil {
-		return nil, err
-	}
-	if token.ID == emptyString && token.ExpiresOn == emptyString && token.Status == emptyString {
-		return nil, ErrNotFound
-	}
-	return token, nil
-}
-
 // GetServiceIdentityFederated returns the federated settings of a service identity. It returns
 // ErrNotFound when the identity is not federated.
 func (c *Client) GetServiceIdentityFederated(serviceIdentityID string) (*ServiceIdentityFederated, error) {

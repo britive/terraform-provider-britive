@@ -3,12 +3,14 @@ subcategory: "Identity Management"
 layout: "britive"
 page_title: "britive_service_identity Data Source - britive"
 description: |-
-  Retrieves information about a Britive service identity.
+  Retrieves information about a Federated Britive service identity.
 ---
 
 # britive_service_identity Data Source
 
-Use this data source to retrieve an existing Britive service identity by its exact name or its ID. It returns every field of the service identity, including federated settings. The token value is never returned, because Britive never returns it after the token is created.
+Use this data source to retrieve an existing Federated Britive service identity by its exact name or its ID. It returns every field of the service identity, including its federated settings.
+
+~> **Note:** Only Federated service identities are supported. Reading a Static service identity, which signs in with a Britive API token, fails with an error.
 
 ## Example Usage
 
@@ -23,8 +25,8 @@ data "britive_service_identity" "by_id" {
   service_identity_id = "<service-identity-id>"
 }
 
-output "service_identity_type" {
-  value = data.britive_service_identity.existing.service_identity_type
+output "workload_identity_provider" {
+  value = data.britive_service_identity.existing.federated[0].identity_provider_name
 }
 ```
 
@@ -50,14 +52,6 @@ In addition to the above arguments, the following attributes are exported:
 
 * `disabled` - `true` if the service identity is disabled.
 
-* `service_identity_type` - `Static` or `Federated`.
-
-* `token_expiration_days` - Static only. Token validity in days. Empty if no token exists.
-
-* `token_expires_on` - Static only. Token expiry date and time. Empty if no token exists.
-
-* `token_status` - Static only. `Active` or `Inactive`. Empty if no token exists.
-
 * `owner_user` - Users that own the service identity, each with `id` and `name`.
 
 * `owner_tag` - Tags that own the service identity, each with `id` and `name`.
@@ -68,7 +62,7 @@ In addition to the above arguments, the following attributes are exported:
 
 * `attribute` - Custom attributes, each with `name` and `value`.
 
-* `federated` - Federated settings. Empty for a Static service identity. Each entry has:
+* `federated` - Federated settings (one entry), with:
   * `identity_provider_id` - The ID of the workload identity provider.
   * `identity_provider_name` - The name of the workload identity provider.
   * `token_duration` - Token validity in seconds.

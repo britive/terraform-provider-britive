@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/britive/terraform-provider-britive/britive-client-go"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -193,6 +194,64 @@ func TestServiceIdentityOptionalString(t *testing.T) {
 	} {
 		if got := serviceIdentityOptionalString(tc.value, tc.prior); !got.Equal(tc.want) {
 			t.Errorf("%s: serviceIdentityOptionalString(%q, %s) = %s, want %s", tc.name, tc.value, tc.prior, got, tc.want)
+		}
+	}
+}
+
+func TestServiceIdentityRequireFederated(t *testing.T) {
+	block := types.ObjectValueMust(serviceIdentityFederatedObjectType.AttrTypes, map[string]attr.Value{
+		"identity_provider_id": types.StringValue("16"),
+		"token_duration":       types.Int64Value(300),
+		"mapping_attribute":    types.SetValueMust(serviceIdentityMappingAttributeObjectType, []attr.Value{}),
+	})
+	cases := []struct {
+		name    string
+		list    types.List
+		wantErr bool
+	}{
+		{"no block", types.ListValueMust(serviceIdentityFederatedObjectType, []attr.Value{}), true},
+		{"null", types.ListNull(serviceIdentityFederatedObjectType), true},
+		{"unknown (dynamic block)", types.ListUnknown(serviceIdentityFederatedObjectType), false},
+		{"one block", types.ListValueMust(serviceIdentityFederatedObjectType, []attr.Value{block}), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var diags diag.Diagnostics
+			serviceIdentityRequireFederated(c.list, &diags)
+			if diags.HasError() != c.wantErr {
+				t.Fatalf("HasError() = %t, want %t: %v", diags.HasError(), c.wantErr, diags)
+			}
+			if c.wantErr && !strings.Contains(diags.Errors()[0].Detail(), "Static service identities") {
+				t.Errorf("unexpected detail: %s", diags.Errors()[0].Detail())
+			}
+		})
+	}
+}
+
+func TestWithServiceIdentityAttributeRowIDs(t *testing.T) {
+	id := func(n int64) *int64 { return &n }
+	stored := []britive.ServiceIdentityAttribute{
+		{ID: id(1), AttributeID: "sub", AttributeValue: "repo:x/.*"},
+		{ID: id(2), AttributeID: "multi", AttributeValue: "v"},
+		{ID: id(3), AttributeID: "multi", AttributeValue: "v"},
+		{AttributeID: "noid", AttributeValue: "n"},
+	}
+	got := withServiceIdentityAttributeRowIDs([]britive.ServiceIdentityAttribute{
+		{AttributeID: "sub", AttributeValue: "repo:x/.*"},
+		{AttributeID: "multi", AttributeValue: "v"},
+		{AttributeID: "multi", AttributeValue: "v"},
+		{AttributeID: "multi", AttributeValue: "v"},
+		{AttributeID: "sub", AttributeValue: "repo:y/.*"},
+		{AttributeID: "noid", AttributeValue: "n"},
+		{ID: id(9), AttributeID: "dept", AttributeValue: "qa"},
+	}, stored)
+	want := []*int64{id(1), id(2), id(3), nil, nil, nil, nil}
+	for i, a := range got {
+		switch {
+		case want[i] == nil && a.ID != nil:
+			t.Errorf("attribute %d (%s=%s): got row ID %d, want none", i, a.AttributeID, a.AttributeValue, *a.ID)
+		case want[i] != nil && (a.ID == nil || *a.ID != *want[i]):
+			t.Errorf("attribute %d (%s=%s): got row ID %v, want %d", i, a.AttributeID, a.AttributeValue, a.ID, *want[i])
 		}
 	}
 }

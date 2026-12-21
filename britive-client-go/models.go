@@ -978,8 +978,10 @@ type ServiceIdentityRelationships struct {
 }
 
 // ServiceIdentityAttribute - one custom attribute value of a service identity. A multi-valued
-// attribute appears once per value.
+// attribute appears once per value. ID is the row ID Britive gives each stored value; a PATCH that
+// keeps a value sends its row ID, and one without an ID adds the value as a new row.
 type ServiceIdentityAttribute struct {
+	ID             *int64 `json:"id,omitempty"`
 	AttributeID    string `json:"attributeId"`
 	AttributeName  string `json:"attributeName,omitempty"`
 	AttributeValue string `json:"attributeValue"`
@@ -1021,16 +1023,6 @@ type ServiceIdentityUpdateRequest struct {
 	Category      string                       `json:"category"`
 	Relationships ServiceIdentityRelationships `json:"relationships"`
 	Attributes    []ServiceIdentityAttribute   `json:"attributes"`
-}
-
-// ServiceIdentityToken - token details of a Static service identity. The token value is never
-// returned by this API and is deliberately not modeled.
-type ServiceIdentityToken struct {
-	ID                  string `json:"id,omitempty"`
-	ExpiresOn           string `json:"expiresOn,omitempty"`
-	CreatedOn           string `json:"createdOn,omitempty"`
-	TokenExpirationDays int64  `json:"tokenExpirationDays,omitempty"`
-	Status              string `json:"status,omitempty"`
 }
 
 // WorkloadIdentityProviderAttributeMap - an attribute a workload identity provider can match on.

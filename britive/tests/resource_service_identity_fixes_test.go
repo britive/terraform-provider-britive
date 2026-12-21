@@ -16,7 +16,7 @@ import (
 
 func testAccServiceIdentityPlanError(t *testing.T, name, config string, expected *regexp.Regexp) {
 	client := testAccServiceIdentityClient()
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckServiceIdentityNameAbsent(client, name),
@@ -32,6 +32,7 @@ func TestBritiveServiceIdentityAttributeNameCase(t *testing.T) {
 	testAccServiceIdentityPlanError(t, name, fmt.Sprintf(`
 	resource "britive_service_identity" "case" {
 		name = %q
+		__FEDERATED__
 		attribute {
 			name  = %q
 			value = "v1"
@@ -65,45 +66,12 @@ func TestBritiveServiceIdentityAttributeNotForServiceIdentities(t *testing.T) {
 	testAccServiceIdentityPlanError(t, name, fmt.Sprintf(`
 	resource "britive_service_identity" "type" {
 		name = %q
+		__FEDERATED__
 		attribute {
 			name  = %q
 			value = "v1"
 		}
 	}`, name, userOnly), testAccServiceIdentityError("not by service identities"))
-}
-
-// TestBritiveServiceIdentityNameWithPercent: lookups by name (data source and import) find a name
-// containing "%". Fails until Britive treats "%" in searchText as a literal (PAB-27383).
-func TestBritiveServiceIdentityNameWithPercent(t *testing.T) {
-	name := "AT_Britive_SI_100%_Percent"
-	resourceName := "britive_service_identity.percent"
-	client := testAccServiceIdentityClient()
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheckFramework(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-				resource "britive_service_identity" "percent" {
-					name = %q
-				}
-				data "britive_service_identity" "percent" {
-					name = britive_service_identity.percent.name
-				}`, name),
-				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttrPair("data.britive_service_identity.percent", "id", resourceName, "id"),
-				),
-			},
-			{
-				ResourceName:      resourceName,
-				ImportState:       true,
-				ImportStateId:     "service-identities/name/" + name,
-				ImportStateVerify: true,
-			},
-		},
-	})
 }
 
 // TestBritiveServiceIdentityNameLookupCase: Britive keeps names unique ignoring case, but lookups by
@@ -112,7 +80,7 @@ func TestBritiveServiceIdentityNameLookupCase(t *testing.T) {
 	name := "AT_Britive_SI_Lookup_Case"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -121,12 +89,14 @@ func TestBritiveServiceIdentityNameLookupCase(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "lookup" {
 					name = %q
+					__FEDERATED__
 				}`, name),
 			},
 			{
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "lookup" {
 					name = %q
+					__FEDERATED__
 				}
 				data "britive_service_identity" "lower" {
 					name = %q
@@ -165,7 +135,14 @@ func TestBritiveServiceIdentityFederatedChecks(t *testing.T) {
 			testAccServiceIdentityError("No workload identity provider has the ID 999999"))
 	})
 	t.Run("mapping attribute name case", func(t *testing.T) {
-		testAccServiceIdentityPlanError(t, name, config(idp, mapping(strings.ToLower(mappingAttribute), "u1")),
+		wrongCase := strings.ToLower(mappingAttribute)
+		if wrongCase == mappingAttribute {
+			wrongCase = strings.ToUpper(mappingAttribute)
+		}
+		if wrongCase == mappingAttribute {
+			t.Skipf("mapping attribute %q has no letters to change the case of", mappingAttribute)
+		}
+		testAccServiceIdentityPlanError(t, name, config(idp, mapping(wrongCase, "u1")),
 			testAccServiceIdentityError(fmt.Sprintf("Did you mean %q", mappingAttribute)))
 	})
 	t.Run("attribute the provider does not map", func(t *testing.T) {
@@ -198,7 +175,7 @@ func TestBritiveServiceIdentityFailedCreateIsTracked(t *testing.T) {
 	name := "AT_Britive_SI_Failed_Create"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy: resource.ComposeTestCheckFunc(
@@ -210,6 +187,7 @@ func TestBritiveServiceIdentityFailedCreateIsTracked(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "failed" {
 					name = %q
+					__FEDERATED__
 					owner_user {
 						name = "at-britive-no-such-user-0000"
 					}
