@@ -96,9 +96,9 @@ func (r *BrokerPoolTokenEphemeralResource) Configure(_ context.Context, req ephe
 	r.client = client
 }
 
-// Open reads the token. The API has no call that reads one token (GET .../tokens/{name}
-// returns HTTP 500), so the pool's tokens are listed and the token is found by name.
-// Calls: GET tokens.
+// Open reads the token and its value with GET .../tokens/{name}. The list of a pool's tokens
+// does not include their values.
+// Calls: GET token (see britive.Client.GetBrokerPoolToken).
 func (r *BrokerPoolTokenEphemeralResource) Open(ctx context.Context, req ephemeral.OpenRequest, resp *ephemeral.OpenResponse) {
 	var data BrokerPoolTokenEphemeralResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
@@ -126,6 +126,14 @@ func (r *BrokerPoolTokenEphemeralResource) Open(ctx context.Context, req ephemer
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Error Reading Broker Pool Token", err.Error())
+		return
+	}
+
+	if token.TokenValue == "" {
+		resp.Diagnostics.AddError(
+			"Empty Broker Pool Token Value",
+			fmt.Sprintf("Britive returned no value for token %q in broker pool %s.", name, poolID),
+		)
 		return
 	}
 
