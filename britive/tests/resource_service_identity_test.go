@@ -157,7 +157,7 @@ func TestBritiveServiceIdentityMinimal(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "delegate_user.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "delegate_tag.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(resourceName, "federated.identity_provider_id"),
 					// The removed Static-only attributes are gone.
 					resource.TestCheckNoResourceAttr(resourceName, "service_identity_type"),
 					resource.TestCheckNoResourceAttr(resourceName, "token_status"),
@@ -235,7 +235,7 @@ func TestBritiveServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "business_use", "Acceptance testing"),
 					resource.TestCheckResourceAttr(resourceName, "category", "test"),
 					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(resourceName, "federated.identity_provider_id"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckNoResourceAttr(resourceName, "owner_user.0.id"),
@@ -1039,7 +1039,7 @@ func TestBritiveServiceIdentityChangedOutsideTerraform(t *testing.T) {
 				Config: config,
 				Check: resource.ComposeTestCheckFunc(
 					expectConfigured,
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(resourceName, "federated.identity_provider_id"),
 					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 				),
 			},
@@ -1089,7 +1089,7 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				Config: config(name, `["fed-value-1", "fed-value-2"]`, ""),
 				Check: resource.ComposeTestCheckFunc(
 					testAccSaveServiceIdentityID(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.mapping_attribute.0.values.#", "2"),
+					resource.TestCheckResourceAttr(resourceName, "federated.mapping_attribute.0.values.#", "2"),
 				),
 			},
 			// Removing the federated block would make the identity Static: rejected by plan. (Not the
@@ -1104,8 +1104,8 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				Config: config(name, `["fed-value-2"]`, ""),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.mapping_attribute.0.values.#", "1"),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "fed-value-2"),
+					resource.TestCheckResourceAttr(resourceName, "federated.mapping_attribute.0.values.#", "1"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "fed-value-2"),
 				),
 			},
 			// Replace the mapping value.
@@ -1113,8 +1113,8 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				Config: config(name, `["fed-value-3"]`, ""),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.mapping_attribute.0.values.#", "1"),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "fed-value-3"),
+					resource.TestCheckResourceAttr(resourceName, "federated.mapping_attribute.0.values.#", "1"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "fed-value-3"),
 				),
 			},
 			// Add a custom attribute next to the mapping values: only the custom one is an
@@ -1125,7 +1125,7 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "1"),
 					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "custom-value"}),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "fed-value-3"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "fed-value-3"),
 				),
 			},
 			// Rename and disable while Federated.
@@ -1145,7 +1145,7 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "fed-value-3"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "fed-value-3"),
 				),
 			},
 		},
@@ -1269,7 +1269,7 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 					name   = "AWSUserId"
 					values = ["b"]
 				}
-			}`), "at most 1"},
+			}`), "Duplicate federated block"},
 		{"identity_provider_id not a number", federated(`
 				identity_provider_id = "abc"
 				token_duration       = 300
@@ -1286,7 +1286,20 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 				}`), "must be at least 1"},
 		{"federated without mapping_attribute", federated(`
 				identity_provider_id = "1"
-				token_duration       = 300`), "must have a configuration value"},
+				token_duration       = 300`), `Attribute "federated.mapping_attribute" must be specified when "federated" is specified`},
+		{"federated without identity_provider_id", federated(`
+				token_duration = 300
+				mapping_attribute {
+					name   = "AWSUserId"
+					values = ["a"]
+				}`), `Attribute "federated.identity_provider_id" must be specified when "federated" is specified`},
+		{"federated without token_duration", federated(`
+				identity_provider_id = "1"
+				mapping_attribute {
+					name   = "AWSUserId"
+					values = ["a"]
+				}`), `Attribute "federated.token_duration" must be specified when "federated" is specified`},
+		{"empty federated block", invalid(`federated {}`), `Attribute "federated.identity_provider_id" must be specified when "federated" is specified`},
 		{"mapping_attribute without values", federated(`
 				identity_provider_id = "1"
 				token_duration       = 300
@@ -1476,12 +1489,12 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					testAccSaveServiceIdentityID(resourceName, &id),
 					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
-					resource.TestCheckResourceAttrPair(resourceName, "federated.0.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.token_duration", "300"),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.mapping_attribute.#", "1"),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "federated.0.mapping_attribute.*", map[string]string{"name": mappingAttribute}),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-1"),
+					resource.TestCheckResourceAttrSet(resourceName, "federated.identity_provider_id"),
+					resource.TestCheckResourceAttrPair(resourceName, "federated.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
+					resource.TestCheckResourceAttr(resourceName, "federated.token_duration", "300"),
+					resource.TestCheckResourceAttr(resourceName, "federated.mapping_attribute.#", "1"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "federated.mapping_attribute.*", map[string]string{"name": mappingAttribute}),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "at-workload-value-1"),
 					// Mapping values are not shown as attribute blocks.
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 				),
@@ -1491,9 +1504,9 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 				Config: testAccServiceIdentityFederatedConfig(name, idpName, federatedBlock(600, `["at-workload-value-1", "at-workload-value-2"]`)),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.token_duration", "600"),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-1"),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-2"),
+					resource.TestCheckResourceAttr(resourceName, "federated.token_duration", "600"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "at-workload-value-1"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "at-workload-value-2"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 				),
 			},
@@ -1506,7 +1519,7 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "description", "Federated description"),
 					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
-					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-2"),
+					resource.TestCheckTypeSetElemAttr(resourceName, "federated.mapping_attribute.*.values.*", "at-workload-value-2"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 				),
 			},
@@ -1518,11 +1531,11 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 					service_identity_id = britive_service_identity.federated.id
 				}`,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.#", "1"),
-					resource.TestCheckResourceAttrPair("data.britive_service_identity.federated", "federated.0.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
-					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.0.identity_provider_name", idpName),
-					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.0.token_duration", "600"),
-					resource.TestCheckTypeSetElemNestedAttrs("data.britive_service_identity.federated", "federated.0.mapping_attribute.*", map[string]string{"name": mappingAttribute}),
+					resource.TestCheckResourceAttrSet("data.britive_service_identity.federated", "federated.identity_provider_id"),
+					resource.TestCheckResourceAttrPair("data.britive_service_identity.federated", "federated.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
+					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.identity_provider_name", idpName),
+					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.token_duration", "600"),
+					resource.TestCheckTypeSetElemNestedAttrs("data.britive_service_identity.federated", "federated.mapping_attribute.*", map[string]string{"name": mappingAttribute}),
 					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "attribute.#", "0"),
 				),
 			},
@@ -1573,7 +1586,7 @@ func TestBritiveServiceIdentityCreateFederated(t *testing.T) {
 					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "disabled", "true"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
-					resource.TestCheckResourceAttr(resourceName, "federated.0.token_duration", "300"),
+					resource.TestCheckResourceAttr(resourceName, "federated.token_duration", "300"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 				),
 			},
@@ -1679,13 +1692,13 @@ func TestBritiveDataSourceServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttrPair(byName, "delegate_tag.0.id", "britive_tag.si", "id"),
 					resource.TestCheckResourceAttr(byName, "attribute.#", "1"),
 					resource.TestCheckTypeSetElemNestedAttrs(byName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "ds-value"}),
-					resource.TestCheckResourceAttr(byName, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(byName, "federated.identity_provider_id"),
 
 					resource.TestCheckResourceAttrPair(byID, "id", "britive_service_identity.new", "id"),
 					resource.TestCheckResourceAttr(byID, "name", name),
 					resource.TestCheckResourceAttr(byID, "disabled", "true"),
 					resource.TestCheckResourceAttr(byID, "owner_user.#", "1"),
-					resource.TestCheckResourceAttr(byID, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(byID, "federated.identity_provider_id"),
 				),
 			},
 		},
@@ -1724,7 +1737,7 @@ func TestBritiveDataSourceServiceIdentityMinimal(t *testing.T) {
 					resource.TestCheckResourceAttr(dataSource, "delegate_user.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "delegate_tag.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "attribute.#", "0"),
-					resource.TestCheckResourceAttr(dataSource, "federated.#", "1"),
+					resource.TestCheckResourceAttrSet(dataSource, "federated.identity_provider_id"),
 				),
 			},
 		},

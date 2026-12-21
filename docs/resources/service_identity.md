@@ -122,7 +122,7 @@ The following arguments are supported:
   * `name` - (Required) The attribute name, for example `Manager Id`. Case-sensitive.
   * `value` - (Required) The attribute value.
 
-* `federated` - (Required) Federated settings. Exactly one block. Each block supports:
+* `federated` - (Required) Federated settings. One block, referenced as a single object, for example `britive_service_identity.ci.federated.identity_provider_id`. It supports:
   * `identity_provider_id` - (Required) The ID of the workload identity provider. Use the `britive_workload_identity_provider` data source.
   * `token_duration` - (Required) Token validity in seconds. Note that the provider's `max_duration` is in hours.
   * `mapping_attribute` - (Required) Attributes used to match the workload token. One block per attribute, and exactly one for each attribute the workload identity provider maps (its `attributes_map`). Each block supports:

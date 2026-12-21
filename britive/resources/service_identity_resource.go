@@ -12,7 +12,7 @@ import (
 
 	"github.com/britive/terraform-provider-britive/britive-client-go"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -77,7 +77,7 @@ type ServiceIdentityResourceModel struct {
 	DelegateUsers types.List   `tfsdk:"delegate_user"`
 	DelegateTags  types.List   `tfsdk:"delegate_tag"`
 	Attributes    types.Set    `tfsdk:"attribute"`
-	Federated     types.List   `tfsdk:"federated"`
+	Federated     types.Object `tfsdk:"federated"`
 }
 
 // ServiceIdentityEntityModel is one owner_user, owner_tag, delegate_user or delegate_tag block.
@@ -223,46 +223,52 @@ func (r *ServiceIdentityResource) Schema(_ context.Context, _ resource.SchemaReq
 					},
 				},
 			},
-			"federated": schema.ListNestedBlock{
-				Description: "Federated settings. Required: exactly one block. Static service identities are not supported.",
-				Validators:  []validator.List{listvalidator.SizeAtMost(1)},
-				NestedObject: schema.NestedBlockObject{
-					Attributes: map[string]schema.Attribute{
-						"identity_provider_id": schema.StringAttribute{
-							Required:    true,
-							Description: "The ID of the workload identity provider (see the britive_workload_identity_provider data source).",
-							Validators: []validator.String{
-								stringvalidator.RegexMatches(regexp.MustCompile(`^[0-9]+$`), "must be a workload identity provider ID (a number)"),
-							},
-						},
-						"token_duration": schema.Int64Attribute{
-							Required:    true,
-							Description: "Token validity in seconds.",
-							Validators:  []validator.Int64{int64validator.AtLeast(1)},
+			// A single block's attributes stay Optional: the framework would otherwise report them
+			// missing when the block itself is absent. AlsoRequires makes them required inside a
+			// configured block, and ValidateConfig reports a missing block.
+			"federated": schema.SingleNestedBlock{
+				Description: "Federated settings. Required: one block. Static service identities are not supported.",
+				Validators: []validator.Object{
+					objectvalidator.AlsoRequires(
+						path.MatchRelative().AtName("identity_provider_id"),
+						path.MatchRelative().AtName("token_duration"),
+						path.MatchRelative().AtName("mapping_attribute"),
+					),
+				},
+				Attributes: map[string]schema.Attribute{
+					"identity_provider_id": schema.StringAttribute{
+						Optional:    true,
+						Description: "The ID of the workload identity provider (see the britive_workload_identity_provider data source).",
+						Validators: []validator.String{
+							stringvalidator.RegexMatches(regexp.MustCompile(`^[0-9]+$`), "must be a workload identity provider ID (a number)"),
 						},
 					},
-					Blocks: map[string]schema.Block{
-						"mapping_attribute": schema.SetNestedBlock{
-							Description: "Attributes used to match the workload token. One block per attribute.",
-							Validators: []validator.Set{
-								setvalidator.IsRequired(),
-								setvalidator.SizeAtLeast(1),
-							},
-							NestedObject: schema.NestedBlockObject{
-								Attributes: map[string]schema.Attribute{
-									"name": schema.StringAttribute{
-										Required:    true,
-										Description: "The attribute name, for example AWSUserId.",
-										Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
-									},
-									"values": schema.SetAttribute{
-										Required:    true,
-										ElementType: types.StringType,
-										Description: "Values the workload token must match.",
-										Validators: []validator.Set{
-											setvalidator.SizeAtLeast(1),
-											setvalidator.ValueStringsAre(stringvalidator.LengthAtLeast(1)),
-										},
+					"token_duration": schema.Int64Attribute{
+						Optional:    true,
+						Description: "Token validity in seconds.",
+						Validators:  []validator.Int64{int64validator.AtLeast(1)},
+					},
+				},
+				Blocks: map[string]schema.Block{
+					"mapping_attribute": schema.SetNestedBlock{
+						Description: "Attributes used to match the workload token. One block per attribute.",
+						Validators: []validator.Set{
+							setvalidator.SizeAtLeast(1),
+						},
+						NestedObject: schema.NestedBlockObject{
+							Attributes: map[string]schema.Attribute{
+								"name": schema.StringAttribute{
+									Required:    true,
+									Description: "The attribute name, for example AWSUserId.",
+									Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
+								},
+								"values": schema.SetAttribute{
+									Required:    true,
+									ElementType: types.StringType,
+									Description: "Values the workload token must match.",
+									Validators: []validator.Set{
+										setvalidator.SizeAtLeast(1),
+										setvalidator.ValueStringsAre(stringvalidator.LengthAtLeast(1)),
 									},
 								},
 							},
@@ -294,7 +300,7 @@ func (r *ServiceIdentityResource) Configure(_ context.Context, req resource.Conf
 // (for_each/dynamic) list is skipped instead of failing the conversion, and unknown values inside a
 // block are skipped too.
 func (r *ServiceIdentityResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var federated types.List
+	var federated types.Object
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("federated"), &federated)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -647,12 +653,12 @@ func (r *ServiceIdentityResource) refresh(ctx context.Context, id string, model 
 	// identity attributes; they are left out of the attribute blocks below. An identity made Static
 	// outside Terraform has no federated block, so the next plan puts the configured one back.
 	mappingValues := map[string]map[string]bool{}
-	model.Federated = types.ListValueMust(serviceIdentityFederatedObjectType, []attr.Value{})
+	model.Federated = types.ObjectNull(serviceIdentityFederatedObjectType.AttrTypes)
 	if si.ServiceIdentityType == britive.ServiceIdentityTypeFederated {
 		federated, err := r.client.GetServiceIdentityFederated(id)
 		switch {
 		case err == nil:
-			model.Federated = r.federatedToList(ctx, federated, attrs, mappingValues, diags)
+			model.Federated = r.federatedToObject(ctx, federated, attrs, mappingValues, diags)
 		case errors.Is(err, britive.ErrNotFound):
 		default:
 			diags.AddError("Failed to read federated settings of service identity", err.Error())
@@ -884,9 +890,9 @@ const serviceIdentityFederatedRequiredDetail = "britive_service_identity manages
 	"Static service identities, which use a Britive API token, are not supported."
 
 // serviceIdentityRequireFederated rejects a configuration without a federated block. It skips a
-// block list that is still unknown (a dynamic block whose for_each is not known yet).
-func serviceIdentityRequireFederated(federated types.List, diags *diag.Diagnostics) {
-	if federated.IsUnknown() || serviceIdentityListHasElements(federated) {
+// block that is still unknown (a dynamic block whose for_each is not known yet).
+func serviceIdentityRequireFederated(federated types.Object, diags *diag.Diagnostics) {
+	if !federated.IsNull() {
 		return
 	}
 	diags.AddAttributeError(path.Root("federated"), "Federated settings required", serviceIdentityFederatedRequiredDetail)
@@ -894,21 +900,20 @@ func serviceIdentityRequireFederated(federated types.List, diags *diag.Diagnosti
 
 // buildFederatedRequest builds the federated settings request, or returns nil when no federated
 // block is configured.
-func (r *ServiceIdentityResource) buildFederatedRequest(ctx context.Context, federated types.List, attrs *serviceIdentityAttributeLookup, diags *diag.Diagnostics) *britive.ServiceIdentityFederatedRequest {
-	if federated.IsNull() || federated.IsUnknown() || len(federated.Elements()) == 0 {
+func (r *ServiceIdentityResource) buildFederatedRequest(ctx context.Context, federated types.Object, attrs *serviceIdentityAttributeLookup, diags *diag.Diagnostics) *britive.ServiceIdentityFederatedRequest {
+	if federated.IsNull() || federated.IsUnknown() {
 		return nil
 	}
 
-	var blocks []ServiceIdentityFederatedModel
-	diags.Append(federated.ElementsAs(ctx, &blocks, false)...)
-	if diags.HasError() || len(blocks) == 0 {
+	var block ServiceIdentityFederatedModel
+	diags.Append(federated.As(ctx, &block, basetypes.ObjectAsOptions{})...)
+	if diags.HasError() {
 		return nil
 	}
-	block := blocks[0]
 
 	idpID, err := strconv.ParseInt(block.IdentityProviderID.ValueString(), 10, 64)
 	if err != nil {
-		diags.AddAttributeError(path.Root("federated"), "Invalid identity_provider_id",
+		diags.AddAttributeError(path.Root("federated").AtName("identity_provider_id"), "Invalid identity_provider_id",
 			fmt.Sprintf("%q is not a workload identity provider ID.", block.IdentityProviderID.ValueString()))
 		return nil
 	}
@@ -940,9 +945,9 @@ func (r *ServiceIdentityResource) buildFederatedRequest(ctx context.Context, fed
 	return request
 }
 
-// federatedToList converts federated settings from Britive into the federated block list, and
+// federatedToObject converts federated settings from Britive into the federated block, and
 // records the mapping values (by attribute ID) so they are not shown again as attribute blocks.
-func (r *ServiceIdentityResource) federatedToList(ctx context.Context, federated *britive.ServiceIdentityFederated, attrs *serviceIdentityAttributeLookup, mappingValues map[string]map[string]bool, diags *diag.Diagnostics) types.List {
+func (r *ServiceIdentityResource) federatedToObject(ctx context.Context, federated *britive.ServiceIdentityFederated, attrs *serviceIdentityAttributeLookup, mappingValues map[string]map[string]bool, diags *diag.Diagnostics) types.Object {
 	mappings := make([]ServiceIdentityMappingAttributeModel, 0, len(federated.MappingAttributes))
 	for _, m := range federated.MappingAttributes {
 		if mappingValues[m.AttrID] == nil {
@@ -973,9 +978,9 @@ func (r *ServiceIdentityResource) federatedToList(ctx context.Context, federated
 		block.IdentityProviderID = types.StringValue(strconv.FormatInt(federated.Idp.ID, 10))
 	}
 
-	list, d := types.ListValueFrom(ctx, serviceIdentityFederatedObjectType, []ServiceIdentityFederatedModel{block})
+	object, d := types.ObjectValueFrom(ctx, serviceIdentityFederatedObjectType.AttrTypes, block)
 	diags.Append(d...)
-	return list
+	return object
 }
 
 // serviceIdentityAttributeLookup resolves identity attribute names and IDs and checks a
@@ -1084,7 +1089,7 @@ func (l *serviceIdentityAttributeLookup) validate(update britive.ServiceIdentity
 	if federated == nil {
 		return
 	}
-	federatedPath := path.Root("federated").AtListIndex(0)
+	federatedPath := path.Root("federated")
 	provider, ok := l.provider(federated.IdpID, diags)
 	if !ok {
 		return
@@ -1262,10 +1267,6 @@ func withServiceIdentityAttributeRowIDs(attributes, stored []britive.ServiceIden
 
 func serviceIdentityHasRelationshipsOrAttributes(request britive.ServiceIdentityUpdateRequest) bool {
 	return len(request.Relationships.Owners) > 0 || len(request.Relationships.Delegates) > 0 || len(request.Attributes) > 0
-}
-
-func serviceIdentityListHasElements(list types.List) bool {
-	return !list.IsNull() && !list.IsUnknown() && len(list.Elements()) > 0
 }
 
 func serviceIdentityStringSet(v types.String) bool {

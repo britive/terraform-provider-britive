@@ -45,7 +45,7 @@ type ServiceIdentityDataSourceModel struct {
 	DelegateUsers     []ServiceIdentityEntityDataModel    `tfsdk:"delegate_user"`
 	DelegateTags      []ServiceIdentityEntityDataModel    `tfsdk:"delegate_tag"`
 	Attributes        []ServiceIdentityAttributeDataModel `tfsdk:"attribute"`
-	Federated         []ServiceIdentityFederatedDataModel `tfsdk:"federated"`
+	Federated         *ServiceIdentityFederatedDataModel  `tfsdk:"federated"`
 }
 
 type ServiceIdentityEntityDataModel struct {
@@ -126,22 +126,20 @@ func (d *ServiceIdentityDataSource) Schema(_ context.Context, _ datasource.Schem
 					},
 				},
 			},
-			"federated": schema.ListNestedAttribute{
+			"federated": schema.SingleNestedAttribute{
 				Computed:    true,
-				Description: "Federated settings (one entry).",
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"identity_provider_id":   schema.StringAttribute{Computed: true, Description: "The workload identity provider ID."},
-						"identity_provider_name": schema.StringAttribute{Computed: true, Description: "The workload identity provider name."},
-						"token_duration":         schema.Int64Attribute{Computed: true, Description: "Token validity in seconds."},
-						"mapping_attribute": schema.SetNestedAttribute{
-							Computed:    true,
-							Description: "Attributes used to match the workload token.",
-							NestedObject: schema.NestedAttributeObject{
-								Attributes: map[string]schema.Attribute{
-									"name":   schema.StringAttribute{Computed: true, Description: "The attribute name."},
-									"values": schema.SetAttribute{Computed: true, ElementType: types.StringType, Description: "Values the workload token must match."},
-								},
+				Description: "Federated settings.",
+				Attributes: map[string]schema.Attribute{
+					"identity_provider_id":   schema.StringAttribute{Computed: true, Description: "The workload identity provider ID."},
+					"identity_provider_name": schema.StringAttribute{Computed: true, Description: "The workload identity provider name."},
+					"token_duration":         schema.Int64Attribute{Computed: true, Description: "Token validity in seconds."},
+					"mapping_attribute": schema.SetNestedAttribute{
+						Computed:    true,
+						Description: "Attributes used to match the workload token.",
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"name":   schema.StringAttribute{Computed: true, Description: "The attribute name."},
+								"values": schema.SetAttribute{Computed: true, ElementType: types.StringType, Description: "Values the workload token must match."},
 							},
 						},
 					},
@@ -226,7 +224,6 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 		DelegateUsers:     []ServiceIdentityEntityDataModel{},
 		DelegateTags:      []ServiceIdentityEntityDataModel{},
 		Attributes:        []ServiceIdentityAttributeDataModel{},
-		Federated:         []ServiceIdentityFederatedDataModel{},
 	}
 
 	// Britive also lists the mapping values as identity attributes; they are returned under
@@ -282,7 +279,7 @@ func (d *ServiceIdentityDataSource) Read(ctx context.Context, req datasource.Rea
 				Values: values,
 			})
 		}
-		state.Federated = append(state.Federated, block)
+		state.Federated = &block
 	case errors.Is(err, britive.ErrNotFound):
 	default:
 		resp.Diagnostics.AddError("Failed to read federated settings of service identity", err.Error())

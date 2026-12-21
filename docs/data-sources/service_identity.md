@@ -26,7 +26,7 @@ data "britive_service_identity" "by_id" {
 }
 
 output "workload_identity_provider" {
-  value = data.britive_service_identity.existing.federated[0].identity_provider_name
+  value = data.britive_service_identity.existing.federated.identity_provider_name
 }
 ```
 
@@ -62,7 +62,7 @@ In addition to the above arguments, the following attributes are exported:
 
 * `attribute` - Custom attributes, each with `name` and `value`.
 
-* `federated` - Federated settings (one entry), with:
+* `federated` - Federated settings, a single object (for example `federated.identity_provider_name`), with:
   * `identity_provider_id` - The ID of the workload identity provider.
   * `identity_provider_name` - The name of the workload identity provider.
   * `token_duration` - Token validity in seconds.

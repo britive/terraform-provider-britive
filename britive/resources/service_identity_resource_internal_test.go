@@ -205,19 +205,18 @@ func TestServiceIdentityRequireFederated(t *testing.T) {
 		"mapping_attribute":    types.SetValueMust(serviceIdentityMappingAttributeObjectType, []attr.Value{}),
 	})
 	cases := []struct {
-		name    string
-		list    types.List
-		wantErr bool
+		name      string
+		federated types.Object
+		wantErr   bool
 	}{
-		{"no block", types.ListValueMust(serviceIdentityFederatedObjectType, []attr.Value{}), true},
-		{"null", types.ListNull(serviceIdentityFederatedObjectType), true},
-		{"unknown (dynamic block)", types.ListUnknown(serviceIdentityFederatedObjectType), false},
-		{"one block", types.ListValueMust(serviceIdentityFederatedObjectType, []attr.Value{block}), false},
+		{"no block", types.ObjectNull(serviceIdentityFederatedObjectType.AttrTypes), true},
+		{"unknown (dynamic block)", types.ObjectUnknown(serviceIdentityFederatedObjectType.AttrTypes), false},
+		{"block", block, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var diags diag.Diagnostics
-			serviceIdentityRequireFederated(c.list, &diags)
+			serviceIdentityRequireFederated(c.federated, &diags)
 			if diags.HasError() != c.wantErr {
 				t.Fatalf("HasError() = %t, want %t: %v", diags.HasError(), c.wantErr, diags)
 			}
