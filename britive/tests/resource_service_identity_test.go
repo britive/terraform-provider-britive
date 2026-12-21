@@ -15,17 +15,80 @@ import (
 )
 
 // Fixtures that must exist on the test tenant and must never be deleted:
-//   - serviceIdentityTestUsername: an existing user, used as owner and On Behalf Of user.
-//   - serviceIdentityTestAttribute: an identity attribute that service identities can use.
-//
-// The federated tests also need a workload identity provider and one of its mapping attributes,
-// named by BRITIVE_TEST_WORKLOAD_IDP_NAME and BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE; they are
-// skipped when those are not set.
+//   - serviceIdentityTestUsername: an existing user, used as owner and On Behalf Of user
+//     (BRITIVE_TEST_SERVICE_IDENTITY_USERNAME, default britiveprovideracceptancetest).
+//   - serviceIdentityTestAttribute: a single-valued identity attribute service identities can use.
+//   - BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE: a multi-valued one, other than the
+//     mapping attribute below; tests that need it are skipped when it is not set.
+//   - A workload identity provider that maps exactly one attribute, named by
+//     BRITIVE_TEST_WORKLOAD_IDP_NAME, and that attribute, named by
+//     BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE. Every britive_service_identity needs a federated
+//     block, so every test that creates one is skipped when these are not set.
 const (
-	serviceIdentityTestUsername  = "britiveprovideracceptancetest"
 	serviceIdentityTestAttribute = "Manager Id"
 	serviceIdentityResourceType  = "britive_service_identity"
 )
+
+// serviceIdentityTestUsername is the fixture user; BRITIVE_TEST_SERVICE_IDENTITY_USERNAME overrides
+// it on tenants without the default one.
+var serviceIdentityTestUsername = testAccEnvOrDefault("BRITIVE_TEST_SERVICE_IDENTITY_USERNAME", "britiveprovideracceptancetest")
+
+func testAccEnvOrDefault(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// testAccMultiValuedAttribute returns a multi-valued identity attribute that service identities
+// can use, named by BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE, or skips the test.
+func testAccMultiValuedAttribute(t *testing.T) string {
+	name := os.Getenv("BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE")
+	if name == "" {
+		t.Skip("BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE not set; skipping test that needs a multi-valued attribute")
+	}
+	if name == os.Getenv("BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE") {
+		t.Skip("BRITIVE_TEST_SERVICE_IDENTITY_MULTI_VALUED_ATTRIBUTE is the workload mapping attribute, which cannot also be a custom attribute; skipping")
+	}
+	return name
+}
+
+// testAccFederatedPlaceholder in a test configuration is replaced by testAccServiceIdentityTest
+// with a federated block for the fixture workload identity provider.
+const testAccFederatedPlaceholder = "__FEDERATED__"
+
+// testAccServiceIdentityTest runs resource.Test after replacing testAccFederatedPlaceholder in each
+// step's configuration with a federated block for the fixture workload identity provider, and
+// adding that provider's data source. A test that uses the placeholder is skipped when the fixture
+// is not configured.
+func testAccServiceIdentityTest(t *testing.T, tc resource.TestCase) {
+	t.Helper()
+	for i := range tc.Steps {
+		if strings.Contains(tc.Steps[i].Config, testAccFederatedPlaceholder) {
+			tc.Steps[i].Config = testAccWithFederatedFixture(t, tc.Steps[i].Config)
+		}
+	}
+	resource.Test(t, tc)
+}
+
+func testAccWithFederatedFixture(t *testing.T, config string) string {
+	idpName, mappingAttribute := testAccWorkloadIdentityProviderEnv(t)
+	block := fmt.Sprintf(`
+		federated {
+			identity_provider_id = data.britive_workload_identity_provider.fixture.id
+			token_duration       = 300
+
+			mapping_attribute {
+				name   = %q
+				values = ["at-workload-fixture"]
+			}
+		}`, mappingAttribute)
+	return fmt.Sprintf(`
+	data "britive_workload_identity_provider" "fixture" {
+		name = %q
+	}
+	`, idpName) + strings.ReplaceAll(config, testAccFederatedPlaceholder, block)
+}
 
 // testAccServiceIdentityError matches an error message whose words Terraform may have wrapped
 // onto several lines.
@@ -63,14 +126,14 @@ var testAccServiceIdentityNotFound = regexp.MustCompile(`(?s)(Service identity n
 // Resource: create, update and destroy
 // ---------------------------------------------------------------------------------------------
 
-// TestBritiveServiceIdentityMinimal creates an identity with only a name, then checks the
-// defaults, that a plan shows no change, and the three import formats.
+// TestBritiveServiceIdentityMinimal creates an identity with only a name and the federated block,
+// then checks the defaults, that a plan shows no change, and the three import formats.
 func TestBritiveServiceIdentityMinimal(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Minimal"
 	resourceName := "britive_service_identity.minimal"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -79,13 +142,13 @@ func TestBritiveServiceIdentityMinimal(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "minimal" {
 					name = %q
+					__FEDERATED__
 				}`, name),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckBritiveServiceIdentityExists(resourceName),
 					testAccCheckBritiveServiceIdentityInBritive(client, resourceName, name, false),
 					resource.TestCheckResourceAttr(resourceName, "name", name),
 					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Static"),
 					resource.TestCheckNoResourceAttr(resourceName, "description"),
 					resource.TestCheckNoResourceAttr(resourceName, "business_use"),
 					resource.TestCheckNoResourceAttr(resourceName, "category"),
@@ -94,11 +157,10 @@ func TestBritiveServiceIdentityMinimal(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "delegate_user.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "delegate_tag.#", "0"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "0"),
-					// Terraform never creates a token.
+					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
+					// The removed Static-only attributes are gone.
+					resource.TestCheckNoResourceAttr(resourceName, "service_identity_type"),
 					resource.TestCheckNoResourceAttr(resourceName, "token_status"),
-					resource.TestCheckNoResourceAttr(resourceName, "token_expires_on"),
-					resource.TestCheckNoResourceAttr(resourceName, "token_expiration_days"),
 				),
 			},
 			{
@@ -132,7 +194,7 @@ func TestBritiveServiceIdentity(t *testing.T) {
 	resourceName := "britive_service_identity.new"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -173,7 +235,7 @@ func TestBritiveServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "business_use", "Acceptance testing"),
 					resource.TestCheckResourceAttr(resourceName, "category", "test"),
 					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Static"),
+					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckNoResourceAttr(resourceName, "owner_user.0.id"),
@@ -187,7 +249,6 @@ func TestBritiveServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "delegate_tag.0.name", tagName),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "1"),
 					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "mgr-001"}),
-					resource.TestCheckNoResourceAttr(resourceName, "token_status"),
 				),
 			},
 			// Update every field, rename, disable, switch owner_user to id, drop owner_tag and
@@ -242,7 +303,7 @@ func TestBritiveServiceIdentity(t *testing.T) {
 				// Import saves owner and On Behalf Of entries by id; the configuration uses names.
 				ImportStateVerifyIgnore: []string{"owner_user", "owner_tag", "delegate_user", "delegate_tag"},
 			},
-			// Re-enable and remove every optional field and block.
+			// Re-enable and remove every optional field and block (federated is required).
 			{
 				Config: testAccServiceIdentityConfig(updatedName, tagName, ""),
 				Check: resource.ComposeTestCheckFunc(
@@ -272,11 +333,12 @@ func TestBritiveServiceIdentityCreateDisabled(t *testing.T) {
 		return fmt.Sprintf(`
 		resource "britive_service_identity" "disabled" {
 			name     = %q
+			__FEDERATED__
 			disabled = %t
 		}`, name, disabled)
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -305,8 +367,9 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 	name := "AT_Britive_Service_Identity_Multi"
 	resourceName := "britive_service_identity.multi"
 	client := testAccServiceIdentityClient()
+	multiValued := testAccMultiValuedAttribute(t)
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -315,6 +378,7 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "multi" {
 					name = %[1]q
+					__FEDERATED__
 
 					owner_user {
 						name = %[2]q
@@ -333,14 +397,14 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 						name  = %[3]q
 						value = "value-b"
 					}
-				}`, name, serviceIdentityTestUsername, serviceIdentityTestAttribute),
+				}`, name, serviceIdentityTestUsername, multiValued),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckBritiveServiceIdentityExists(resourceName),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttr(resourceName, "delegate_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "2"),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "value-a"}),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "value-b"}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": multiValued, "value": "value-a"}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": multiValued, "value": "value-b"}),
 				),
 			},
 		},
@@ -353,7 +417,7 @@ func TestBritiveServiceIdentityMultiValuedAttributeAndSameUserTwice(t *testing.T
 func TestBritiveServiceIdentityForEachDynamic(t *testing.T) {
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -374,6 +438,7 @@ func TestBritiveServiceIdentityForEachDynamic(t *testing.T) {
 				resource "britive_service_identity" "dyn" {
 					count = length(local.identities)
 					name  = local.identities[count.index].name
+					__FEDERATED__
 
 					dynamic "owner_user" {
 						for_each = local.identities[count.index].owners
@@ -404,7 +469,7 @@ func TestBritiveServiceIdentityDisappears(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Disappears"
 	resourceName := "britive_service_identity.gone"
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -413,6 +478,7 @@ func TestBritiveServiceIdentityDisappears(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "gone" {
 					name = %q
+					__FEDERATED__
 				}`, name),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckBritiveServiceIdentityExists(resourceName),
@@ -438,12 +504,13 @@ func TestBritiveServiceIdentityFieldUpdates(t *testing.T) {
 		return fmt.Sprintf(`
 		resource "britive_service_identity" "fields" {
 			name = %q
+			__FEDERATED__
 			%s
 		}`, name, body)
 	}
 	unchanged := func() resource.TestCheckFunc { return testAccCheckServiceIdentityIDUnchanged(resourceName, &id) }
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -650,6 +717,7 @@ func TestBritiveServiceIdentityOwnerUpdates(t *testing.T) {
 
 		resource "britive_service_identity" "owners" {
 			name = %[1]q
+			__FEDERATED__
 			%[5]s
 		}`, name, serviceIdentityTestUsername, tag1, tag2, body)
 	}
@@ -663,7 +731,7 @@ func TestBritiveServiceIdentityOwnerUpdates(t *testing.T) {
 		)
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -833,6 +901,7 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Attributes"
 	resourceName := "britive_service_identity.attributes"
 	client := testAccServiceIdentityClient()
+	multiValued := testAccMultiValuedAttribute(t)
 	var id string
 
 	config := func(values ...string) string {
@@ -842,11 +911,12 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 			attribute {
 				name  = %q
 				value = %q
-			}`, serviceIdentityTestAttribute, v)
+			}`, multiValued, v)
 		}
 		return fmt.Sprintf(`
 		resource "britive_service_identity" "attributes" {
 			name = %q
+			__FEDERATED__
 			%s
 		}`, name, blocks.String())
 	}
@@ -857,12 +927,12 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 		}
 		for _, v := range values {
 			checks = append(checks, resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*",
-				map[string]string{"name": serviceIdentityTestAttribute, "value": v}))
+				map[string]string{"name": multiValued, "value": v}))
 		}
 		return resource.ComposeTestCheckFunc(checks...)
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -879,8 +949,9 @@ func TestBritiveServiceIdentityAttributeUpdates(t *testing.T) {
 	})
 }
 
-// TestBritiveServiceIdentityChangedOutsideTerraform changes the identity in Britive directly.
-// The next plan must show the change, and apply must put the configured values back.
+// TestBritiveServiceIdentityChangedOutsideTerraform changes the identity in Britive directly,
+// including making it Static. The next plan must show the change, and apply must put the
+// configured values back.
 func TestBritiveServiceIdentityChangedOutsideTerraform(t *testing.T) {
 	client := testAccServiceIdentityClient()
 	if client == nil {
@@ -891,6 +962,7 @@ func TestBritiveServiceIdentityChangedOutsideTerraform(t *testing.T) {
 	config := fmt.Sprintf(`
 	resource "britive_service_identity" "drift" {
 		name        = %[1]q
+		__FEDERATED__
 		description = "configured description"
 
 		owner_user {
@@ -912,20 +984,34 @@ func TestBritiveServiceIdentityChangedOutsideTerraform(t *testing.T) {
 		resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "configured-value"}),
 	)
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
 		Steps: []resource.TestStep{
 			{Config: config, Check: expectConfigured},
-			// Description, owners and attributes cleared in Britive.
+			// Description, owners and custom attributes cleared in Britive. The mapping values are
+			// kept, with their row IDs: Britive refuses to clear one that its workload identity
+			// provider matches as a regular expression.
 			{
 				Config: config,
 				Check: testAccChangeServiceIdentityOutsideTerraform(client, resourceName, func(c *britive.Client, id string) error {
+					si, err := c.GetServiceIdentity(id)
+					if err != nil {
+						return err
+					}
+					mappingAttribute := os.Getenv("BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE")
+					attributes := []britive.ServiceIdentityAttribute{}
+					for _, a := range si.Attributes {
+						if a.AttributeName == mappingAttribute {
+							attributes = append(attributes, a)
+						}
+					}
 					return c.UpdateServiceIdentity(id, britive.ServiceIdentityUpdateRequest{
 						Name:        name,
 						Description: "changed outside Terraform",
 						Type:        britive.ServiceIdentityUserType,
+						Attributes:  attributes,
 					})
 				}),
 				ExpectNonEmptyPlan: true,
@@ -940,15 +1026,33 @@ func TestBritiveServiceIdentityChangedOutsideTerraform(t *testing.T) {
 				ExpectNonEmptyPlan: true,
 			},
 			{Config: config, Check: expectConfigured},
+			// Made Static in Britive (federated settings removed, which also removes the custom
+			// attributes): apply makes it Federated again and puts the attribute back.
+			{
+				Config: config,
+				Check: testAccChangeServiceIdentityOutsideTerraform(client, resourceName, func(c *britive.Client, id string) error {
+					return c.DeleteServiceIdentityFederated(id)
+				}),
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					expectConfigured,
+					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
+					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
+				),
+			},
 		},
 	})
 }
 
 // TestBritiveServiceIdentityFederatedUpdates covers the federated changes not covered above:
-// removing a mapping value, custom attributes next to mapping values, and renaming and disabling
-// a Federated identity.
+// removing a mapping value, custom attributes next to mapping values, renaming and disabling, and
+// removing the federated block, which plan rejects.
 func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 	idpName, mappingAttribute := testAccWorkloadIdentityProviderEnv(t)
+	testAccRequireMultiValuedMappingAttribute(t, mappingAttribute)
 
 	name := "AT_Britive_Federated_Service_Identity_Updates"
 	renamed := "AT_Britive_Federated_Service_Identity_Updates_Renamed"
@@ -976,7 +1080,7 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				value = "custom-value"
 			}`, serviceIdentityTestAttribute)
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -987,6 +1091,13 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 					testAccSaveServiceIdentityID(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "federated.0.mapping_attribute.0.values.#", "2"),
 				),
+			},
+			// Removing the federated block would make the identity Static: rejected by plan. (Not the
+			// last step: the test's final destroy runs with the last configuration, which must be valid.)
+			{
+				Config:      testAccServiceIdentityFederatedConfig(name, idpName, ""),
+				PlanOnly:    true,
+				ExpectError: testAccServiceIdentityError("manages Federated service identities only"),
 			},
 			// Remove one mapping value.
 			{
@@ -1024,7 +1135,7 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					testAccCheckBritiveServiceIdentityInBritive(client, resourceName, renamed, true),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Federated"),
+					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "1"),
 				),
 			},
@@ -1035,19 +1146,6 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "fed-value-3"),
-				),
-			},
-			// Remove federated while it has a custom attribute: the attribute stays, the mapping
-			// values go.
-			{
-				Config: testAccServiceIdentityFederatedConfig(renamed, idpName, customAttribute),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Static"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "attribute.#", "1"),
-					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "custom-value"}),
-					resource.TestCheckResourceAttr(resourceName, "disabled", "false"),
 				),
 			},
 		},
@@ -1061,13 +1159,28 @@ func TestBritiveServiceIdentityFederatedUpdates(t *testing.T) {
 // TestBritiveServiceIdentityValidation checks every configuration error caught during plan.
 // Nothing is created.
 func TestBritiveServiceIdentityValidation(t *testing.T) {
-	invalid := func(body string) string {
+	// A valid federated block, so each case shows only its own error. It is never sent to Britive:
+	// these errors stop the plan first.
+	const validFederated = `
+			federated {
+				identity_provider_id = "1"
+				token_duration       = 300
+				mapping_attribute {
+					name   = "AWSUserId"
+					values = ["a"]
+				}
+			}`
+	withName := func(name, body string) string {
+		if !strings.Contains(body, "federated {") {
+			body += validFederated
+		}
 		return fmt.Sprintf(`
 		resource "britive_service_identity" "invalid" {
-			name = "AT_Britive_Service_Identity_Invalid"
+			name = %q
 			%s
-		}`, body)
+		}`, name, body)
 	}
+	invalid := func(body string) string { return withName("AT_Britive_Service_Identity_Invalid", body) }
 	federated := func(body string) string {
 		return invalid(fmt.Sprintf(`
 			federated {
@@ -1080,14 +1193,33 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 		config string
 		err    string
 	}{
-		{"name with spaces", `
+		{"no federated block (Static)", `
 		resource "britive_service_identity" "invalid" {
-			name = "has spaces"
-		}`, "must not contain spaces"},
-		{"empty name", `
+			name = "AT_Britive_Service_Identity_Invalid"
+		}`, "manages Federated service identities only"},
+		{"no federated block, with other blocks", `
 		resource "britive_service_identity" "invalid" {
-			name = ""
-		}`, "string length must be at least 1"},
+			name        = "AT_Britive_Service_Identity_Invalid"
+			description = "static"
+			owner_user { name = "alice" }
+		}`, "Static service identities, which use a Britive API token, are not supported"},
+		{"dynamic federated block with no elements", `
+		resource "britive_service_identity" "invalid" {
+			name = "AT_Britive_Service_Identity_Invalid"
+			dynamic "federated" {
+				for_each = []
+				content {
+					identity_provider_id = "1"
+					token_duration       = 300
+					mapping_attribute {
+						name   = "AWSUserId"
+						values = ["a"]
+					}
+				}
+			}
+		}`, "manages Federated service identities only"},
+		{"name with spaces", withName("has spaces", ""), "must not contain spaces"},
+		{"empty name", withName("", ""), "string length must be at least 1"},
 		{"owner_user without name or id", invalid(`owner_user {}`), "Invalid Service Identity Configuration"},
 		{"owner_tag without name or id", invalid(`owner_tag {}`), "Invalid Service Identity Configuration"},
 		{"delegate_user without name or id", invalid(`delegate_user {}`), "Invalid Service Identity Configuration"},
@@ -1170,7 +1302,9 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 					values = [""]
 				}`), "string length must be at least 1"},
 		{"unknown argument", invalid(`token = "secret"`), `An argument named "token" is not expected here`},
-		{"computed argument set", invalid(`service_identity_type = "Federated"`), `service_identity_type`},
+		{"removed Static-only argument", invalid(`token_expiration_days = 30`), `An argument named "token_expiration_days" is not expected here`},
+		{"removed service_identity_type", invalid(`service_identity_type = "Static"`), `An argument named "service_identity_type" is not expected here`},
+		{"computed argument set", invalid(`id = "x"`), "Read-Only Attribute"},
 	}
 
 	steps := make([]resource.TestStep, 0, len(cases))
@@ -1182,7 +1316,7 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 		})
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    steps,
@@ -1195,7 +1329,7 @@ func TestBritiveServiceIdentityUnknownAttribute(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Bad_Attr"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckServiceIdentityNameAbsent(client, name),
@@ -1204,6 +1338,7 @@ func TestBritiveServiceIdentityUnknownAttribute(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "bad_attr" {
 					name = %q
+					__FEDERATED__
 
 					attribute {
 						name  = "AT_Attribute_That_Does_Not_Exist"
@@ -1223,7 +1358,7 @@ func TestBritiveServiceIdentityInvalidEntry(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Invalid_Entry"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -1236,6 +1371,7 @@ func TestBritiveServiceIdentityInvalidEntry(t *testing.T) {
 
 				resource "britive_service_identity" "invalid_entry" {
 					name = %[1]q
+					__FEDERATED__
 
 					owner_user {
 						name = data.britive_user.fixture.name
@@ -1254,10 +1390,12 @@ func TestBritiveServiceIdentityInvalidEntry(t *testing.T) {
 // TestBritiveServiceIdentityImportErrors checks every import ID that must be rejected.
 func TestBritiveServiceIdentityImportErrors(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Import_Errors"
+	staticName := "AT_Britive_Service_Identity_Import_Static"
 	resourceName := "britive_service_identity.import"
 	config := fmt.Sprintf(`
 	resource "britive_service_identity" "import" {
 		name = %q
+		__FEDERATED__
 	}`, name)
 
 	importStep := func(id, err string) resource.TestStep {
@@ -1270,7 +1408,7 @@ func TestBritiveServiceIdentityImportErrors(t *testing.T) {
 		}
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(testAccServiceIdentityClient()),
@@ -1280,6 +1418,15 @@ func TestBritiveServiceIdentityImportErrors(t *testing.T) {
 			importStep("service-identities/", "Invalid import ID"),
 			importStep("some/other/format", "Invalid import ID"),
 			importStep("service-identities/name/AT_Service_Identity_That_Does_Not_Exist", "Service identity not found"),
+			// A Static identity (created through the API) cannot be imported.
+			{
+				PreConfig:     func() { testAccCreateStaticServiceIdentity(t, staticName) },
+				Config:        config,
+				ResourceName:  resourceName,
+				ImportState:   true,
+				ImportStateId: "service-identities/name/" + staticName,
+				ExpectError:   testAccServiceIdentityError("is Static. britive_service_identity manages Federated service identities only"),
+			},
 			{
 				Config:        config,
 				ResourceName:  resourceName,
@@ -1295,11 +1442,11 @@ func TestBritiveServiceIdentityImportErrors(t *testing.T) {
 // Resource: federated
 // ---------------------------------------------------------------------------------------------
 
-// TestBritiveServiceIdentityFederated turns a Static identity into a Federated one, changes the
-// federated settings, reads it through the data source, imports it, and turns it back into a
-// Static identity. The identity keeps its ID throughout.
+// TestBritiveServiceIdentityFederated creates a Federated identity, changes the federated
+// settings, reads it through the data source and imports it. The identity keeps its ID throughout.
 func TestBritiveServiceIdentityFederated(t *testing.T) {
 	idpName, mappingAttribute := testAccWorkloadIdentityProviderEnv(t)
+	testAccRequireMultiValuedMappingAttribute(t, mappingAttribute)
 
 	name := "AT_Britive_Federated_Service_Identity_Test"
 	resourceName := "britive_service_identity.federated"
@@ -1319,26 +1466,16 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 			}`, duration, mappingAttribute, values)
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
 		Steps: []resource.TestStep{
-			// Static first.
-			{
-				Config: testAccServiceIdentityFederatedConfig(name, idpName, ""),
-				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Static"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "0"),
-					testAccSaveServiceIdentityID(resourceName, &id),
-				),
-			},
-			// Static -> Federated.
 			{
 				Config: testAccServiceIdentityFederatedConfig(name, idpName, federatedBlock(300, `["at-workload-value-1"]`)),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Federated"),
+					testAccSaveServiceIdentityID(resourceName, &id),
+					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "federated.#", "1"),
 					resource.TestCheckResourceAttrPair(resourceName, "federated.0.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
 					resource.TestCheckResourceAttr(resourceName, "federated.0.token_duration", "300"),
@@ -1347,8 +1484,6 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-1"),
 					// Mapping values are not shown as attribute blocks.
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
-					// Token fields are Static only.
-					resource.TestCheckNoResourceAttr(resourceName, "token_status"),
 				),
 			},
 			// Change the token duration and add a mapping value.
@@ -1370,7 +1505,7 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
 					resource.TestCheckResourceAttr(resourceName, "description", "Federated description"),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Federated"),
+					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 					resource.TestCheckTypeSetElemAttr(resourceName, "federated.0.mapping_attribute.*.values.*", "at-workload-value-2"),
 					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
 				),
@@ -1383,14 +1518,12 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 					service_identity_id = britive_service_identity.federated.id
 				}`,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "service_identity_type", "Federated"),
 					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.#", "1"),
 					resource.TestCheckResourceAttrPair("data.britive_service_identity.federated", "federated.0.identity_provider_id", "data.britive_workload_identity_provider.idp", "id"),
 					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.0.identity_provider_name", idpName),
 					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "federated.0.token_duration", "600"),
 					resource.TestCheckTypeSetElemNestedAttrs("data.britive_service_identity.federated", "federated.0.mapping_attribute.*", map[string]string{"name": mappingAttribute}),
 					resource.TestCheckResourceAttr("data.britive_service_identity.federated", "attribute.#", "0"),
-					resource.TestCheckNoResourceAttr("data.britive_service_identity.federated", "token_status"),
 				),
 			},
 			// Import a Federated identity.
@@ -1399,17 +1532,6 @@ func TestBritiveServiceIdentityFederated(t *testing.T) {
 				ImportState:       true,
 				ImportStateIdFunc: testAccServiceIdentityImportID(resourceName, "service-identities/"),
 				ImportStateVerify: true,
-			},
-			// Federated -> Static: the federated settings are deleted, the ID stays.
-			{
-				Config: testAccServiceIdentityFederatedConfig(name, idpName, `description = "Federated description"`),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckServiceIdentityIDUnchanged(resourceName, &id),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Static"),
-					resource.TestCheckResourceAttr(resourceName, "federated.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "attribute.#", "0"),
-					resource.TestCheckResourceAttr(resourceName, "description", "Federated description"),
-				),
 			},
 		},
 	})
@@ -1424,7 +1546,7 @@ func TestBritiveServiceIdentityCreateFederated(t *testing.T) {
 	resourceName := "britive_service_identity.federated"
 	client := testAccServiceIdentityClient()
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(client),
@@ -1448,7 +1570,7 @@ func TestBritiveServiceIdentityCreateFederated(t *testing.T) {
 					}`, serviceIdentityTestUsername, mappingAttribute)),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckBritiveServiceIdentityInBritive(client, resourceName, name, true),
-					resource.TestCheckResourceAttr(resourceName, "service_identity_type", "Federated"),
+					testAccCheckServiceIdentityFederatedInBritive(client, resourceName),
 					resource.TestCheckResourceAttr(resourceName, "disabled", "true"),
 					resource.TestCheckResourceAttr(resourceName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttr(resourceName, "federated.0.token_duration", "300"),
@@ -1465,7 +1587,7 @@ func TestBritiveServiceIdentityFederatedUnknownMappingAttribute(t *testing.T) {
 	idpName, _ := testAccWorkloadIdentityProviderEnv(t)
 	name := "AT_Britive_Federated_Service_Identity_Bad_Attr"
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckServiceIdentityNameAbsent(testAccServiceIdentityClient(), name),
@@ -1491,14 +1613,14 @@ func TestBritiveServiceIdentityFederatedUnknownMappingAttribute(t *testing.T) {
 // Data sources
 // ---------------------------------------------------------------------------------------------
 
-// TestBritiveDataSourceServiceIdentity reads a Static identity by name and by ID.
+// TestBritiveDataSourceServiceIdentity reads a Federated identity by name and by ID.
 func TestBritiveDataSourceServiceIdentity(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Data_Source_Test"
 	tagName := "AT - Britive Service Identity Data Source Tag"
 	byName := "data.britive_service_identity.by_name"
 	byID := "data.britive_service_identity.by_id"
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(testAccServiceIdentityClient()),
@@ -1545,7 +1667,6 @@ func TestBritiveDataSourceServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttr(byName, "business_use", "Data source business use"),
 					resource.TestCheckResourceAttr(byName, "category", "ds"),
 					resource.TestCheckResourceAttr(byName, "disabled", "true"),
-					resource.TestCheckResourceAttr(byName, "service_identity_type", "Static"),
 					resource.TestCheckResourceAttr(byName, "owner_user.#", "1"),
 					resource.TestCheckResourceAttr(byName, "owner_user.0.name", serviceIdentityTestUsername),
 					resource.TestCheckResourceAttrPair(byName, "owner_user.0.id", "data.britive_user.fixture", "user_id"),
@@ -1558,14 +1679,13 @@ func TestBritiveDataSourceServiceIdentity(t *testing.T) {
 					resource.TestCheckResourceAttrPair(byName, "delegate_tag.0.id", "britive_tag.si", "id"),
 					resource.TestCheckResourceAttr(byName, "attribute.#", "1"),
 					resource.TestCheckTypeSetElemNestedAttrs(byName, "attribute.*", map[string]string{"name": serviceIdentityTestAttribute, "value": "ds-value"}),
-					resource.TestCheckResourceAttr(byName, "federated.#", "0"),
-					resource.TestCheckNoResourceAttr(byName, "token_status"),
+					resource.TestCheckResourceAttr(byName, "federated.#", "1"),
 
 					resource.TestCheckResourceAttrPair(byID, "id", "britive_service_identity.new", "id"),
 					resource.TestCheckResourceAttr(byID, "name", name),
 					resource.TestCheckResourceAttr(byID, "disabled", "true"),
 					resource.TestCheckResourceAttr(byID, "owner_user.#", "1"),
-					resource.TestCheckResourceAttr(byID, "federated.#", "0"),
+					resource.TestCheckResourceAttr(byID, "federated.#", "1"),
 				),
 			},
 		},
@@ -1577,7 +1697,7 @@ func TestBritiveDataSourceServiceIdentityMinimal(t *testing.T) {
 	name := "AT_Britive_Service_Identity_Data_Source_Minimal"
 	dataSource := "data.britive_service_identity.minimal"
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckBritiveServiceIdentityDestroy(testAccServiceIdentityClient()),
@@ -1586,6 +1706,7 @@ func TestBritiveDataSourceServiceIdentityMinimal(t *testing.T) {
 				Config: fmt.Sprintf(`
 				resource "britive_service_identity" "minimal" {
 					name = %q
+					__FEDERATED__
 				}
 
 				data "britive_service_identity" "minimal" {
@@ -1598,17 +1719,57 @@ func TestBritiveDataSourceServiceIdentityMinimal(t *testing.T) {
 					resource.TestCheckResourceAttr(dataSource, "business_use", ""),
 					resource.TestCheckResourceAttr(dataSource, "category", ""),
 					resource.TestCheckResourceAttr(dataSource, "disabled", "false"),
-					resource.TestCheckResourceAttr(dataSource, "service_identity_type", "Static"),
 					resource.TestCheckResourceAttr(dataSource, "owner_user.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "owner_tag.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "delegate_user.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "delegate_tag.#", "0"),
 					resource.TestCheckResourceAttr(dataSource, "attribute.#", "0"),
-					resource.TestCheckResourceAttr(dataSource, "federated.#", "0"),
-					resource.TestCheckNoResourceAttr(dataSource, "token_status"),
-					resource.TestCheckNoResourceAttr(dataSource, "token_expires_on"),
-					resource.TestCheckNoResourceAttr(dataSource, "token_expiration_days"),
+					resource.TestCheckResourceAttr(dataSource, "federated.#", "1"),
 				),
+			},
+		},
+	})
+}
+
+// TestBritiveDataSourceServiceIdentityStatic reads a Static identity created outside Terraform,
+// by name and by ID: the data source supports Federated identities only, so both fail.
+func TestBritiveDataSourceServiceIdentityStatic(t *testing.T) {
+	name := "AT_Britive_Service_Identity_Data_Source_Static"
+	client := testAccServiceIdentityClient()
+	if client == nil {
+		t.Skip("BRITIVE_TENANT and BRITIVE_TOKEN not set; skipping test that creates a Static service identity through the API")
+	}
+	var staticID string
+
+	testAccServiceIdentityTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheckFramework(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					testAccCreateStaticServiceIdentity(t, name)
+					matches, err := client.GetServiceIdentitiesByName(name)
+					if err != nil || len(matches) != 1 {
+						t.Fatalf("looking up Static service identity %q: %v (%d matches)", name, err, len(matches))
+					}
+					staticID = matches[0].UserID
+				},
+				Config: fmt.Sprintf(`
+				data "britive_service_identity" "static" {
+					name = %q
+				}`, name),
+				ExpectError: testAccServiceIdentityError("is Static. The britive_service_identity data source reads Federated service identities only"),
+			},
+			{
+				Config: `
+				variable "id" {
+					type = string
+				}
+				data "britive_service_identity" "static" {
+					service_identity_id = var.id
+				}`,
+				PreConfig:   func() { t.Setenv("TF_VAR_id", staticID) },
+				ExpectError: testAccServiceIdentityError("Static service identity not supported"),
 			},
 		},
 	})
@@ -1664,7 +1825,7 @@ func TestBritiveDataSourceServiceIdentityErrors(t *testing.T) {
 		})
 	}
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps:                    steps,
@@ -1676,7 +1837,7 @@ func TestBritiveDataSourceWorkloadIdentityProvider(t *testing.T) {
 	idpName, _ := testAccWorkloadIdentityProviderEnv(t)
 	dataSource := "data.britive_workload_identity_provider.idp"
 
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -1701,7 +1862,7 @@ func TestBritiveDataSourceWorkloadIdentityProvider(t *testing.T) {
 // TestBritiveDataSourceWorkloadIdentityProviderErrors checks the data source errors. A sign-in
 // identity provider name must not be found, because the two kinds of provider are separate.
 func TestBritiveDataSourceWorkloadIdentityProviderErrors(t *testing.T) {
-	resource.Test(t, resource.TestCase{
+	testAccServiceIdentityTest(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheckFramework(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -1756,6 +1917,7 @@ func testAccServiceIdentityConfig(name, tagName, body string) string {
 
 	resource "britive_service_identity" "new" {
 		name = %[1]q
+		__FEDERATED__
 		%[4]s
 	}
 	`, name, tagName, serviceIdentityTestUsername, body)
@@ -1772,6 +1934,25 @@ func testAccServiceIdentityFederatedConfig(name, idpName, body string) string {
 		%s
 	}
 	`, idpName, name, body)
+}
+
+// testAccRequireMultiValuedMappingAttribute skips a test that gives the mapping attribute several
+// values when Britive says that attribute is single-valued. It does not skip without an API client.
+func testAccRequireMultiValuedMappingAttribute(t *testing.T, mappingAttribute string) {
+	t.Helper()
+	client := testAccServiceIdentityClient()
+	if client == nil {
+		return
+	}
+	attributes, err := client.GetUserAttributes()
+	if err != nil {
+		t.Fatalf("reading identity attributes: %v", err)
+	}
+	for _, a := range attributes {
+		if a.Name == mappingAttribute && !a.MultiValued {
+			t.Skipf("BRITIVE_TEST_WORKLOAD_MAPPING_ATTRIBUTE %q is single-valued; skipping test that gives it several values", mappingAttribute)
+		}
+	}
 }
 
 func testAccWorkloadIdentityProviderEnv(t *testing.T) (string, string) {
@@ -1914,4 +2095,49 @@ func testAccCheckServiceIdentityIDUnchanged(n string, id *string) resource.TestC
 		}
 		return nil
 	}
+}
+
+// testAccCheckServiceIdentityFederatedInBritive checks the identity is Federated in Britive itself.
+// It is skipped without an API client.
+func testAccCheckServiceIdentityFederatedInBritive(client *britive.Client, n string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		if client == nil {
+			return nil
+		}
+		rs, ok := s.RootModule().Resources[n]
+		if !ok {
+			return errs.NewNotFoundErrorf("%s in state", n)
+		}
+		si, err := client.GetServiceIdentity(rs.Primary.ID)
+		if err != nil {
+			return fmt.Errorf("reading service identity %s from Britive: %w", rs.Primary.ID, err)
+		}
+		if si.ServiceIdentityType != britive.ServiceIdentityTypeFederated {
+			return fmt.Errorf("service identity %s is %q in Britive, want %q", rs.Primary.ID, si.ServiceIdentityType, britive.ServiceIdentityTypeFederated)
+		}
+		return nil
+	}
+}
+
+// testAccCreateStaticServiceIdentity creates a Static service identity through the API, which
+// Terraform cannot, and deletes it when the test ends. It skips the test without an API client.
+func testAccCreateStaticServiceIdentity(t *testing.T, name string) {
+	t.Helper()
+	client := testAccServiceIdentityClient()
+	if client == nil {
+		t.Skip("BRITIVE_TENANT and BRITIVE_TOKEN not set; skipping test that creates a Static service identity through the API")
+	}
+	created, err := client.CreateServiceIdentity(britive.ServiceIdentityCreateRequest{
+		Name:   name,
+		Type:   britive.ServiceIdentityUserType,
+		Status: "active",
+	})
+	if err != nil {
+		t.Fatalf("creating Static service identity %q: %v", name, err)
+	}
+	t.Cleanup(func() {
+		if err := client.DeleteServiceIdentity(created.UserID); err != nil && !errors.Is(err, britive.ErrNotFound) {
+			t.Errorf("deleting Static service identity %q (%s): %v", name, created.UserID, err)
+		}
+	})
 }

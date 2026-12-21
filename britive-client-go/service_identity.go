@@ -76,23 +76,39 @@ func (c *Client) GetServiceIdentity(serviceIdentityID string) (*ServiceIdentity,
 }
 
 // GetServiceIdentitiesByName returns every service identity whose name exactly matches name.
-// Britive's searchText is a "contains" search, so results are filtered here.
 func (c *Client) GetServiceIdentitiesByName(name string) ([]ServiceIdentity, error) {
+	exact, _, err := c.FindServiceIdentitiesByName(name)
+	return exact, err
+}
+
+// FindServiceIdentitiesByName returns the service identities whose name exactly matches name, and
+// those whose name matches it only when case is ignored. Britive keeps names unique ignoring case,
+// so the second list lets callers suggest the right spelling.
+//
+// Britive's searchText is a "contains" search, so results are filtered here.
+func (c *Client) FindServiceIdentitiesByName(name string) (exact, caseInsensitive []ServiceIdentity, err error) {
 	results := make([]ServiceIdentity, 0)
 	query := c.NewQueryRequest().WithSize(100).WithResult(&results)
 	query.QueryParams["type"] = ServiceIdentityUserType
 	query.QueryParams["searchText"] = url.QueryEscape(name)
 	if err := query.Query("users"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	matches := make([]ServiceIdentity, 0)
+	exact = make([]ServiceIdentity, 0)
+	caseInsensitive = make([]ServiceIdentity, 0)
 	for _, si := range results {
-		if si.Name == name && si.Type == ServiceIdentityUserType {
-			matches = append(matches, si)
+		if si.Type != ServiceIdentityUserType {
+			continue
+		}
+		switch {
+		case si.Name == name:
+			exact = append(exact, si)
+		case strings.EqualFold(si.Name, name):
+			caseInsensitive = append(caseInsensitive, si)
 		}
 	}
-	return matches, nil
+	return exact, caseInsensitive, nil
 }
 
 // UpdateServiceIdentity replaces the name, description, business use, category, relationships and
@@ -156,35 +172,6 @@ func (c *Client) SetServiceIdentityDisabled(serviceIdentityID string, disabled b
 		return err
 	}
 	return nil
-}
-
-// GetServiceIdentityToken returns the token details (never the value) of a Static service
-// identity. It returns ErrNotFound when the identity has no token.
-func (c *Client) GetServiceIdentityToken(serviceIdentityID string) (*ServiceIdentityToken, error) {
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/users/%s/tokens", c.APIBaseURL, url.PathEscape(serviceIdentityID)), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := c.Do(req)
-	if err != nil {
-		if errors.Is(err, ErrNoContent) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	if strings.TrimSpace(string(body)) == emptyString || strings.TrimSpace(string(body)) == "null" {
-		return nil, ErrNotFound
-	}
-
-	token := &ServiceIdentityToken{}
-	if err := json.Unmarshal(body, token); err != nil {
-		return nil, err
-	}
-	if token.ID == emptyString && token.ExpiresOn == emptyString && token.Status == emptyString {
-		return nil, ErrNotFound
-	}
-	return token, nil
 }
 
 // GetServiceIdentityFederated returns the federated settings of a service identity. It returns
