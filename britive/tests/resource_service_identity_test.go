@@ -1284,9 +1284,6 @@ func TestBritiveServiceIdentityValidation(t *testing.T) {
 					name   = "AWSUserId"
 					values = ["a"]
 				}`), "must be at least 1"},
-		{"federated without mapping_attribute", federated(`
-				identity_provider_id = "1"
-				token_duration       = 300`), `Attribute "federated.mapping_attribute" must be specified when "federated" is specified`},
 		{"federated without identity_provider_id", federated(`
 				token_duration = 300
 				mapping_attribute {

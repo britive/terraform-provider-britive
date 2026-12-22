@@ -153,6 +153,10 @@ func TestBritiveServiceIdentityFederatedChecks(t *testing.T) {
 		testAccServiceIdentityPlanError(t, name, config(idp, mapping(serviceIdentityTestAttribute, "x")),
 			testAccServiceIdentityError(fmt.Sprintf("maps attribute %q, so federated needs a mapping_attribute block", mappingAttribute)))
 	})
+	t.Run("no mapping_attribute while the provider maps one", func(t *testing.T) {
+		testAccServiceIdentityPlanError(t, name, config(idp, ""),
+			testAccServiceIdentityError(fmt.Sprintf("maps attribute %q, so federated needs a mapping_attribute block", mappingAttribute)))
+	})
 	t.Run("attribute set twice", func(t *testing.T) {
 		testAccServiceIdentityPlanError(t, name, testAccServiceIdentityFederatedConfig(name, idpName, fmt.Sprintf(`
 		attribute {

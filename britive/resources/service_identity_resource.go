@@ -225,14 +225,14 @@ func (r *ServiceIdentityResource) Schema(_ context.Context, _ resource.SchemaReq
 			},
 			// A single block's attributes stay Optional: the framework would otherwise report them
 			// missing when the block itself is absent. AlsoRequires makes them required inside a
-			// configured block, and ValidateConfig reports a missing block.
+			// configured block, and ValidateConfig reports a missing block. mapping_attribute is
+			// optional; the plan check requires one for each attribute the provider maps.
 			"federated": schema.SingleNestedBlock{
 				Description: "Federated settings. Required: one block. Static service identities are not supported.",
 				Validators: []validator.Object{
 					objectvalidator.AlsoRequires(
 						path.MatchRelative().AtName("identity_provider_id"),
 						path.MatchRelative().AtName("token_duration"),
-						path.MatchRelative().AtName("mapping_attribute"),
 					),
 				},
 				Attributes: map[string]schema.Attribute{
@@ -251,10 +251,7 @@ func (r *ServiceIdentityResource) Schema(_ context.Context, _ resource.SchemaReq
 				},
 				Blocks: map[string]schema.Block{
 					"mapping_attribute": schema.SetNestedBlock{
-						Description: "Attributes used to match the workload token. One block per attribute.",
-						Validators: []validator.Set{
-							setvalidator.SizeAtLeast(1),
-						},
+						Description: "Attributes used to match the workload token. Optional. One block per attribute.",
 						NestedObject: schema.NestedBlockObject{
 							Attributes: map[string]schema.Attribute{
 								"name": schema.StringAttribute{
@@ -658,7 +655,7 @@ func (r *ServiceIdentityResource) refresh(ctx context.Context, id string, model 
 		federated, err := r.client.GetServiceIdentityFederated(id)
 		switch {
 		case err == nil:
-			model.Federated = r.federatedToObject(ctx, federated, attrs, mappingValues, diags)
+			model.Federated = r.federatedToObject(ctx, federated, attrs, mappingValues, serviceIdentityMappingAttributesNull(ctx, model.Federated), diags)
 		case errors.Is(err, britive.ErrNotFound):
 		default:
 			diags.AddError("Failed to read federated settings of service identity", err.Error())
@@ -947,7 +944,9 @@ func (r *ServiceIdentityResource) buildFederatedRequest(ctx context.Context, fed
 
 // federatedToObject converts federated settings from Britive into the federated block, and
 // records the mapping values (by attribute ID) so they are not shown again as attribute blocks.
-func (r *ServiceIdentityResource) federatedToObject(ctx context.Context, federated *britive.ServiceIdentityFederated, attrs *serviceIdentityAttributeLookup, mappingValues map[string]map[string]bool, diags *diag.Diagnostics) types.Object {
+// When Britive has no mapping attributes and priorNull is true (the prior state or plan left
+// mapping_attribute out), mapping_attribute stays null instead of an empty set.
+func (r *ServiceIdentityResource) federatedToObject(ctx context.Context, federated *britive.ServiceIdentityFederated, attrs *serviceIdentityAttributeLookup, mappingValues map[string]map[string]bool, priorNull bool, diags *diag.Diagnostics) types.Object {
 	mappings := make([]ServiceIdentityMappingAttributeModel, 0, len(federated.MappingAttributes))
 	for _, m := range federated.MappingAttributes {
 		if mappingValues[m.AttrID] == nil {
@@ -973,6 +972,9 @@ func (r *ServiceIdentityResource) federatedToObject(ctx context.Context, federat
 		IdentityProviderID: types.StringNull(),
 		TokenDuration:      types.Int64Value(federated.TokenDuration),
 		MappingAttributes:  serviceIdentityValueSet(ctx, serviceIdentityMappingAttributeObjectType, mappings, diags),
+	}
+	if len(mappings) == 0 && priorNull {
+		block.MappingAttributes = types.SetNull(serviceIdentityMappingAttributeObjectType)
 	}
 	if federated.Idp != nil {
 		block.IdentityProviderID = types.StringValue(strconv.FormatInt(federated.Idp.ID, 10))
@@ -1281,4 +1283,18 @@ func serviceIdentityOptionalString(value string, prior types.String) types.Strin
 		return types.StringNull()
 	}
 	return types.StringValue(value)
+}
+
+// serviceIdentityMappingAttributesNull reports whether federated (a prior state or plan value) has
+// a null mapping_attribute, that is the configuration left it out. A null or unknown federated
+// block counts as null.
+func serviceIdentityMappingAttributesNull(ctx context.Context, federated types.Object) bool {
+	if federated.IsNull() || federated.IsUnknown() {
+		return true
+	}
+	var block ServiceIdentityFederatedModel
+	if diags := federated.As(ctx, &block, basetypes.ObjectAsOptions{}); diags.HasError() {
+		return true
+	}
+	return block.MappingAttributes.IsNull()
 }
