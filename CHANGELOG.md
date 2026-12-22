@@ -5,13 +5,11 @@ FEATURES:
 * **New Data Source:** `data.britive_service_identity` : Look up a Federated service identity by name or ID. Static service identities are not supported.
 * **New Data Source:** `data.britive_workload_identity_provider` : Look up a workload identity provider by name, for the `federated` block of `britive_service_identity`.
 
-## 3.0.7
+BUG FIXES:
+* `britive_resource_manager_broker_pool_token`: Reads the token value with the single-token API call. After a Britive API change, the token list no longer returns token values, so 3.0.6 returned an empty `token_value`. An empty value now fails with a clear error.
 
 NOTES:
 * Upgrade from 3.0.6 if you use the `britive_resource_manager_broker_pool_token` ephemeral resource. Version 3.0.6 reads the token value from the broker pool token list. Britive has removed token values from that list, and since that change 3.0.6 returns an empty `token_value` without an error, so brokers that receive it fail to join the pool. Version 3.0.7 reads the token by name instead. To keep 3.0.6 out of your configuration, use a version constraint such as `version = ">= 3.0.7"` or `version = "~> 3.0, != 3.0.6"`. The other resources and data sources in 3.0.6 are not affected.
-
-BUG FIXES:
-* `britive_resource_manager_broker_pool_token`: Reads the token value with the single-token API call. After a Britive API change, the token list no longer returns token values, so 3.0.6 returned an empty `token_value`. An empty value now fails with a clear error.
 
 ## 3.0.6
 
