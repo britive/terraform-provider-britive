@@ -8,6 +8,8 @@ description: |-
 
 # britive_resource_manager_broker_pool_token Ephemeral Resource
 
+~> **Note:** In provider version 3.0.6, this ephemeral resource always returns an empty `token_value` due to a Britive API change. Do not use this resource with version 3.0.6. Use provider version 3.0.7 or later to retrieve the correct token value.
+
 The `britive_resource_manager_broker_pool_token` ephemeral resource reads the secret value of a
 broker pool token. Brokers use this value to join the
 pool.
