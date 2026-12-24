@@ -2,7 +2,7 @@ terraform {
   required_providers {
     britive = {
       source  = "britive/britive"
-      version = ">= 1.0"
+      version = ">= 3.0.7, < 4.0"
     }
   }
 }
