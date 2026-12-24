@@ -145,6 +145,25 @@ type ConditionConstraintResult struct {
 	Result []ConditionConstraint `json:"result"`
 }
 
+// PermissionCondition - the condition of a profile permission.
+// A permission holds at most one; adding another replaces it.
+type PermissionCondition struct {
+	Condition        string `json:"condition"`
+	ConditionVersion string `json:"conditionVersion,omitempty"`
+}
+
+// PermissionConditionResult - godoc
+type PermissionConditionResult struct {
+	Result []PermissionCondition `json:"result"`
+}
+
+// PermissionConditionValidation - result of validating a condition.
+// The API answers 200 for both outcomes; Success says which.
+type PermissionConditionValidation struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}
+
 // Constraint - godoc
 type Constraint struct {
 	Name string `json:"name"`
