@@ -185,6 +185,13 @@ resource "britive_resource_manager_resource_label" "resource_label_1" {
 	}
 	resource "britive_resource_manager_profile_policy_prioritization" "priority_1" {
 		profile_id = britive_resource_manager_profile.resource_profile_1.id
+		# Reorder only after every policy on the profile exists; otherwise a policy
+		# created concurrently takes an order slot and the API rejects with E1003.
+		depends_on = [
+			britive_resource_manager_profile_policy.resource_profile_policy,
+			britive_resource_manager_profile_policy.resource_profile_policy_1,
+			britive_resource_manager_profile_policy.resource_profile_policy_2,
+		]
 		policy_priority {
 			id = britive_resource_manager_profile_policy.resource_profile_policy_2.id
 			priority = 0
