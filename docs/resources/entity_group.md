@@ -1,5 +1,5 @@
 ---
-subcategory: "Application and Access Profile Management"
+subcategory: "Applications & Profiles"
 layout: "britive"
 page_title: "britive_entity_group Resource - britive"
 description: |-
