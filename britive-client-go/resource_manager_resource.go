@@ -18,7 +18,7 @@ func (c *Client) GetServerAccessResourceByName(name string) (*ServerAccessResour
 	}
 
 	body, err := c.Do(req)
-	if err != nil {
+	if err = poolGone(err); err != nil {
 		return nil, err
 	}
 
@@ -45,7 +45,7 @@ func (c *Client) GetServerAccessResource(serverAccessResourceID string) (*Server
 	}
 
 	body, err := c.Do(req)
-	if err != nil {
+	if err = poolGone(err); err != nil {
 		return nil, err
 	}
 

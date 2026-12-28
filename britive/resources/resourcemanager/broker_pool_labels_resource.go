@@ -69,10 +69,10 @@ func (r *BrokerPoolLabelsResource) Schema(_ context.Context, _ resource.SchemaRe
 				},
 			},
 			"pool_id": schema.StringAttribute{
-				Description: "The ID of the broker pool. Changing it creates a new resource.",
+				Description: "The ID of the broker pool: the bare ID or the resource's id (resource-manager/broker-pools/{pool_id}). Changing to another broker pool creates a new resource.",
 				Required:    true,
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
+					requiresReplaceIfOtherParent(),
 				},
 			},
 		},
@@ -232,8 +232,9 @@ func (r *BrokerPoolLabelsResource) Read(ctx context.Context, req resource.ReadRe
 		})
 	}
 
+	// pool_id keeps the form the user configured (bare or composite ID): overwriting it with
+	// the bare ID would show a diff on every plan when the config uses the resource's id.
 	state.ID = types.StringValue(brokerPoolLabelsCompositeID(poolID))
-	state.PoolID = types.StringValue(poolID)
 	state.ResourceLabels = resourceLabelsToSet(ctx, models, &resp.Diagnostics)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
@@ -398,4 +399,17 @@ func sameStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// requiresReplaceIfOtherParent replaces a labels resource only when its parent ID points at a
+// different parent. The bare ID and the composite ID (".../{id}") name the same parent, so
+// switching between them is an in-place update that makes no API call.
+func requiresReplaceIfOtherParent() planmodifier.String {
+	return stringplanmodifier.RequiresReplaceIf(
+		func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+			resp.RequiresReplace = lastPathSegment(req.StateValue.ValueString()) != lastPathSegment(req.PlanValue.ValueString())
+		},
+		"Changing to a different parent creates a new resource.",
+		"Changing to a different parent creates a new resource.",
+	)
 }

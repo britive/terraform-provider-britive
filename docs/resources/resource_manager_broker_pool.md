@@ -16,7 +16,7 @@ Tokens are set in the required `tokens` argument, a map with the token name as t
 [Tokens](#tokens). To add labels, use
 [`britive_resource_manager_broker_pool_labels`](resource_manager_broker_pool_labels.md). To link
 the pool to a resource, use
-[`britive_resource_manager_resource_broker_pools`](resource_manager_broker_pools.md).
+[`britive_resource_manager_resource_pools`](resource_manager_resource_pools.md).
 
 To see the pool's brokers and linked resources, use the
 [`britive_resource_manager_broker_pool`](../data-sources/resource_manager_broker_pool.md) data

@@ -207,12 +207,19 @@ func directTokenStep(current, desired map[string]TokenSpec) TokenStep {
 // A token whose Status is "" has an unknown status: it counts toward the number of tokens but
 // not toward the ACTIVE checks.
 func ValidateTokens(desired map[string]TokenSpec) []string {
+	return ValidateTokensFor("broker pool", "pool", desired)
+}
+
+// ValidateTokensFor is ValidateTokens for any parent that follows the same token rules (a
+// broker pool or a Bridge). kind names the parent in full ("broker pool"), short is used after
+// "per" ("pool").
+func ValidateTokensFor(kind, short string, desired map[string]TokenSpec) []string {
 	if len(desired) == 0 {
-		return []string{"A broker pool must have at least one token in tokens."}
+		return []string{fmt.Sprintf("A %s must have at least one token in tokens.", kind)}
 	}
 	var problems []string
 	if len(desired) > MaxTokens {
-		problems = append(problems, fmt.Sprintf("Britive allows at most %d tokens per pool; tokens has %d.", MaxTokens, len(desired)))
+		problems = append(problems, fmt.Sprintf("Britive allows at most %d tokens per %s; tokens has %d.", MaxTokens, short, len(desired)))
 	}
 	active, unknown := 0, false
 	for _, spec := range desired {
@@ -224,10 +231,10 @@ func ValidateTokens(desired map[string]TokenSpec) []string {
 		}
 	}
 	if active > MaxActiveTokens {
-		problems = append(problems, fmt.Sprintf("Britive allows at most %d ACTIVE tokens per pool; tokens has %d.", MaxActiveTokens, active))
+		problems = append(problems, fmt.Sprintf("Britive allows at most %d ACTIVE tokens per %s; tokens has %d.", MaxActiveTokens, short, active))
 	}
 	if active == 0 && !unknown {
-		problems = append(problems, "Britive requires at least 1 ACTIVE token per pool; tokens has none.")
+		problems = append(problems, fmt.Sprintf("Britive requires at least 1 ACTIVE token per %s; tokens has none.", short))
 	}
 	return problems
 }

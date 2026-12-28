@@ -17,7 +17,7 @@ func (c *Client) GetResourceName(serverAccessResourceID string) (string, error) 
 	}
 
 	body, err := c.Do(req)
-	if err != nil {
+	if err = poolGone(err); err != nil {
 		return emptyString, err
 	}
 
@@ -46,7 +46,7 @@ func (c *Client) GetBrokerPoolsResourceByName(serverAccessResourceName string) (
 	}
 
 	body, err := c.Do(req)
-	if err != nil {
+	if err = poolGone(err); err != nil {
 		return nil, err
 	}
 
@@ -75,7 +75,7 @@ func (c *Client) GetBrokerPoolsResource(serverAccessResourceName string) (*[]Bro
 	}
 
 	body, err := c.Do(req)
-	if err != nil {
+	if err = poolGone(err); err != nil {
 		return nil, err
 	}
 
@@ -96,7 +96,8 @@ func (c *Client) GetBrokerPoolsResource(serverAccessResourceName string) (*[]Bro
 	return brokerPoolsResource, nil
 }
 
-// AddBrokerPoolsResource - Add broker pools to a given resource
+// AddBrokerPoolsResource - Replaces what is attached to a given resource. The list holds broker
+// pool names or IDs, or Bridge names or IDs: Britive rejects a list that mixes the two kinds.
 func (c *Client) AddBrokerPoolsResource(brokerPoolNamesString []string, serverAccessResourceName string) error {
 	bp, err := json.Marshal(brokerPoolNamesString)
 	if err != nil {
@@ -124,8 +125,9 @@ func (c *Client) DeleteBrokerPoolsResource(serverAccessResourceID string) error 
 		return err
 	}
 
+	// A resource that no longer exists has nothing attached: treat it as done.
 	_, err = c.DoWithLock(req, serverAccessLockName)
-	if errors.Is(err, ErrNoContent) || err == nil {
+	if err = poolGone(err); errors.Is(err, ErrNoContent) || errors.Is(err, ErrNotFound) || err == nil {
 		return nil
 	}
 	return err

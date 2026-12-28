@@ -1,3 +1,22 @@
+## 3.0.8
+
+FEATURES:
+* **New Resource:** `britive_resource_manager_bridge` : Create, update, and manage Bridges and their tokens (`ACTIVE`/`INACTIVE`). Token values are never stored in state.
+* **New Resource:** `britive_resource_manager_bridge_labels` : Manage the resource labels of a Bridge, which decide which resources use it.
+* **New Ephemeral Resource:** `britive_resource_manager_bridge_token` : Read a Bridge token's value without storing it in state. Requires Terraform 1.10 or later.
+* **New Resource:** `britive_resource_manager_resource_pools` : Attach broker pools or Bridges to a Resource Manager resource. Set exactly one of `broker_pools` or `bridges`: Britive does not allow both on one resource. Bridges can be given by Bridge ID, Bridge resource `id` or name. Changing either list, or moving from broker pools to Bridges, updates in place.
+
+ENHANCEMENTS:
+* **Resource:** `britive_resource_manager_resource_broker_pools` : Changing `broker_pools` now updates the resource in place instead of replacing it.
+
+BUG FIXES:
+* `britive_resource_manager_resource_broker_pools`: A Bridge put in `broker_pools` now fails before anything is saved, with an error that says to use `britive_resource_manager_resource_pools`, instead of "Provider produced inconsistent result after apply". Unknown broker pool names fail the same way.
+* `britive_resource_manager_resource`: A resource deleted outside Terraform is now created again by the next apply, instead of failing the plan with `E1004: Resource does not exist.` Importing a resource name that does not exist now fails with "Resource Not Found".
+* `britive_resource_manager_resource_broker_pools`: Destroying it no longer fails when the resource was already deleted outside Terraform.
+
+DEPRECATIONS:
+* **Resource:** `britive_resource_manager_resource_broker_pools` is deprecated and will be removed in a future version. Use `britive_resource_manager_resource_pools` instead. To switch without detaching anything, use a `removed` block with `destroy = false` and an `import` block, as shown in the `britive_resource_manager_resource_pools` documentation.
+
 ## 3.0.7
 
 FEATURES:

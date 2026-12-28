@@ -57,7 +57,7 @@ resource "britive_resource_manager_broker_pool_labels" "east" {
 
 ## Argument Reference
 
-* `pool_id` - (Required) The ID of the broker pool. Changing it creates a new resource.
+* `pool_id` - (Required) The ID of the broker pool. Accepts the `pool_id` or the `id` (`resource-manager/broker-pools/{pool_id}`) of `britive_resource_manager_broker_pool`; switching between the two forms does not change anything. Changing it to a different broker pool creates a new resource.
 * `resource_labels` - (Required) The labels assigned to the pool. At least one block is required. Each block supports:
   * `label_key` - (Required) The label key: the name of an existing resource label. Only letters, numbers, `_` and `-`. Each `label_key` can appear in only one block.
   * `values` - (Required) The label values: values of that resource label. Can be empty (`[]`).

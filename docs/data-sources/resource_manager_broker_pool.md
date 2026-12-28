@@ -18,7 +18,7 @@ data "britive_resource_manager_broker_pool" "shared" {
   name = "shared-pool"
 }
 
-resource "britive_resource_manager_resource_broker_pools" "db" {
+resource "britive_resource_manager_resource_pools" "db" {
   resource_id  = britive_resource_manager_resource.db.id
   broker_pools = [data.britive_resource_manager_broker_pool.shared.name]
 }
