@@ -27,12 +27,14 @@ const (
 	remoteBrokerMaxPages = 1000
 )
 
-// errCodePoolNotExist is the error code Britive returns (with HTTP 400, not 404) for a token or
-// label call on a pool that does not exist: "E1004: pool does not exist".
+// errCodePoolNotExist is the error code Britive returns (with HTTP 400, not 404) for a call on
+// an object that does not exist, e.g. "E1004: pool does not exist" or, for a Resource Manager
+// resource, "E1004: Resource does not exist.".
 const errCodePoolNotExist = "E1004"
 
-// poolGone turns Britive's "pool does not exist" error into ErrNotFound, so callers handle a
-// deleted pool like any other missing object. Other errors are returned unchanged.
+// poolGone turns Britive's "does not exist" error (a pool, a Bridge or a Resource Manager
+// resource) into ErrNotFound, so callers handle a deleted object like any other missing one.
+// Other errors are returned unchanged.
 func poolGone(err error) error {
 	if err != nil && strings.HasPrefix(err.Error(), errCodePoolNotExist+": ") {
 		return fmt.Errorf("%w: %s", ErrNotFound, err.Error())

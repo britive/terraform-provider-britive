@@ -1313,6 +1313,57 @@ func TestBritiveBrokerPoolLabelsChangePool(t *testing.T) {
 	})
 }
 
+// TestBritiveBrokerPoolLabelsPoolIDForms: pool_id accepts the pool's bare ID or its resource
+// id (resource-manager/broker-pools/{pool_id}); both name the same pool:
+//  1. create with pool_id = the pool's id: the plan after the apply is empty, so the labels
+//     are not replaced on every apply
+//  2. switch to pool_id = the pool's pool_id: updated in place, not replaced, and the labels
+//     stay in Britive
+//  3. switch back to the id: updated in place
+//  4. refresh-only: no changes
+func TestBritiveBrokerPoolLabelsPoolIDForms(t *testing.T) {
+	client := testAccBritiveClient(t)
+	name := "AT-BP-Labels-ID-Forms"
+	var poolID string
+	want := map[string][]string{"AT-BP-Region": {"East"}}
+
+	config := func(attr string) string {
+		return testAccBrokerPoolLabelsConfigAttr("pool", name, "pool", attr, `AT-BP-Region = ["East"]`)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheckFramework(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckBrokerPoolDestroy(client),
+		Steps: []resource.TestStep{
+			{
+				Config: config("id"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCaptureAttr(bpPool, "pool_id", &poolID),
+					resource.TestCheckResourceAttrPair(bpLabels, "pool_id", bpPool, "id"),
+					testAccCheckLabelsAPI(client, &poolID, want),
+				),
+			},
+			{
+				Config:           config("pool_id"),
+				ConfigPlanChecks: expectAction(bpLabels, plancheck.ResourceActionUpdate),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair(bpLabels, "pool_id", bpPool, "pool_id"),
+					testAccCheckLabelsAPI(client, &poolID, want),
+				),
+			},
+			{
+				Config:           config("id"),
+				ConfigPlanChecks: expectAction(bpLabels, plancheck.ResourceActionUpdate),
+				Check:            testAccCheckLabelsAPI(client, &poolID, want),
+			},
+			{
+				RefreshState: true,
+			},
+		},
+	})
+}
+
 // TestBritiveBrokerPoolLabelsPoolDeletedOutside covers C21: the pool is deleted through the
 // API; the plan creates the pool and its labels again without errors.
 func TestBritiveBrokerPoolLabelsPoolDeletedOutside(t *testing.T) {
@@ -1606,7 +1657,7 @@ func TestBritiveBrokerPoolEndToEnd(t *testing.T) {
 
 // TestBritiveBrokerPoolDeleteLinked covers A25: a pool that is still linked to a resource is
 // deleted outside Terraform. Britive deletes it and unlinks it from the resource. The next plan
-// creates the pool again and replaces the link, and the data source lists the resource again.
+// creates the pool again and updates the link in place, and the data source lists the resource again.
 func TestBritiveBrokerPoolDeleteLinked(t *testing.T) {
 	client := testAccBritiveClient(t)
 	poolName := "AT-BP-Linked-Delete"
@@ -1677,7 +1728,8 @@ func TestBritiveBrokerPoolDeleteLinked(t *testing.T) {
 				Config: config,
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(bpPool, plancheck.ResourceActionCreate),
-					plancheck.ExpectResourceAction(link, plancheck.ResourceActionReplace),
+					// The link is updated in place: changing broker_pools no longer replaces it.
+					plancheck.ExpectResourceAction(link, plancheck.ResourceActionUpdate),
 				}},
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckAttrNotEquals(bpPool, "pool_id", &poolID),
@@ -1757,6 +1809,12 @@ func testAccBrokerPoolLabelsConfig(poolName string, labels ...string) string {
 }
 
 func testAccBrokerPoolLabelsConfigFor(poolRes, poolName, target string, labels ...string) string {
+	return testAccBrokerPoolLabelsConfigAttr(poolRes, poolName, target, "pool_id", labels...)
+}
+
+// testAccBrokerPoolLabelsConfigAttr sets pool_id from the given attribute of the target pool:
+// "pool_id" (the bare ID) or "id" (resource-manager/broker-pools/{pool_id}).
+func testAccBrokerPoolLabelsConfigAttr(poolRes, poolName, target, attr string, labels ...string) string {
 	var blocks strings.Builder
 	for _, l := range labels {
 		key, values, _ := strings.Cut(l, "=")
@@ -1768,11 +1826,11 @@ func testAccBrokerPoolLabelsConfigFor(poolRes, poolName, target string, labels .
 	}
 	return testAccBrokerPoolMinimal(poolRes, poolName) + testAccBrokerPoolResourceLabels + fmt.Sprintf(`
 	resource "britive_resource_manager_broker_pool_labels" "labels" {
-		pool_id = britive_resource_manager_broker_pool.%s.pool_id
+		pool_id = britive_resource_manager_broker_pool.%s.%s
 		%s
 		%s
 	}
-	`, target, blocks.String(), bpResourceLabelsDependsOn)
+	`, target, attr, blocks.String(), bpResourceLabelsDependsOn)
 }
 
 func expectAction(name string, action plancheck.ResourceActionType) resource.ConfigPlanChecks {

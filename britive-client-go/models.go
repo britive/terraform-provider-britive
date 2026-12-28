@@ -832,6 +832,14 @@ type BrokerPool struct {
 	Count        int    `json:"brokerCount,omitempty"`
 }
 
+// ResourceBridge is a Bridge attached to a resource, as GET resources/{id}/bridge returns it.
+type ResourceBridge struct {
+	BridgeID    string `json:"bridgeId,omitempty"`
+	Name        string `json:"bridgeName"`
+	Description string `json:"bridgeDesc,omitempty"`
+	Count       int    `json:"brokerCount,omitempty"`
+}
+
 // Resource Manager Resource-Policy - godoc
 type ResourceManagerResourcePolicy struct {
 	PolicyID       string              `json:"id,omitempty"`
@@ -951,6 +959,50 @@ type BrokerPoolLinkedResourcePage struct {
 	Page  int                        `json:"page"`
 	Size  int                        `json:"size"`
 	Data  []BrokerPoolLinkedResource `json:"data"`
+}
+
+// Bridge - a Britive Bridge as returned by GET/PUT /resource-manager/bridge/{bridge-id} and
+// the Bridges list. GET leaves out description when it is empty.
+type Bridge struct {
+	BridgeID          string `json:"bridge-id,omitempty"`
+	Name              string `json:"name"`
+	Description       string `json:"description,omitempty"`
+	BrokerCount       int    `json:"broker-count,omitempty"`
+	KeepAliveSeconds  int    `json:"keep-alive-seconds,omitempty"`
+	DisconnectSeconds int    `json:"disconnect-seconds,omitempty"`
+	// AuthenticationToken is only returned by the create call: it holds the value of the
+	// Bridge's automatically created "default" token. The provider never stores it.
+	AuthenticationToken string `json:"authentication-token,omitempty"`
+}
+
+// BridgeRequest - body of POST /resource-manager/bridge and PUT /resource-manager/bridge/{bridge-id}.
+// name, keep-alive-seconds and disconnect-seconds are required by the API, so they are always
+// sent. bridge-id is only sent on update.
+type BridgeRequest struct {
+	BridgeID          string `json:"bridge-id,omitempty"`
+	Name              string `json:"name"`
+	Description       string `json:"description"`
+	KeepAliveSeconds  int    `json:"keep-alive-seconds"`
+	DisconnectSeconds int    `json:"disconnect-seconds"`
+}
+
+// BridgePage - one page of GET /resource-manager/bridge.
+type BridgePage struct {
+	Data             []Bridge `json:"data"`
+	LastEvaluatedKey string   `json:"lastEvaluatedKey,omitempty"`
+	ResultSize       int      `json:"resultSize"`
+}
+
+// BridgeToken - an authentication token of a Bridge. The tokens list leaves out description
+// when it is empty.
+type BridgeToken struct {
+	BridgeID     string `json:"bridge-id,omitempty"`
+	TokenName    string `json:"token-name"`
+	Description  string `json:"description,omitempty"`
+	TokenValue   string `json:"token-value,omitempty"`
+	Created      string `json:"created,omitempty"`
+	LastAccessed string `json:"lastAccessed,omitempty"`
+	Status       string `json:"status,omitempty"`
 }
 
 // SAMLSettings - a SAML identity provider configuration of the tenant

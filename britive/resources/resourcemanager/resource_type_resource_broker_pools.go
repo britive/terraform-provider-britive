@@ -5,19 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 
 	"github.com/britive/terraform-provider-britive/britive-client-go"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
+// resourceBrokerPoolsDeprecation is shown by Terraform wherever the resource is used.
+const resourceBrokerPoolsDeprecation = "Use britive_resource_manager_resource_pools instead, which attaches broker pools or Bridges. " +
+	"britive_resource_manager_resource_broker_pools will be removed in a future version."
+
+// ResourceBrokerPoolsResource is the deprecated britive_resource_manager_resource_broker_pools:
+// it attaches broker pools only. It runs on ResourcePoolsResource with no Bridges, so both
+// resources check, attach and read broker pools the same way.
 type ResourceBrokerPoolsResource struct {
-	client *britive.Client
+	pools ResourcePoolsResource
 }
 
 type ResourceBrokerPoolsResourceModel struct {
@@ -27,7 +33,9 @@ type ResourceBrokerPoolsResourceModel struct {
 }
 
 func NewResourceBrokerPoolsResource() resource.Resource {
-	return &ResourceBrokerPoolsResource{}
+	return &ResourceBrokerPoolsResource{pools: ResourcePoolsResource{
+		bridgeHint: "To attach Bridges, use the britive_resource_manager_resource_pools resource with `bridges`.",
+	}}
 }
 
 func (r *ResourceBrokerPoolsResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -36,7 +44,8 @@ func (r *ResourceBrokerPoolsResource) Metadata(_ context.Context, req resource.M
 
 func (r *ResourceBrokerPoolsResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages Britive broker pools associated to a server access resource",
+		Description:        "Manages Britive broker pools associated to a server access resource. Deprecated: use britive_resource_manager_resource_pools.",
+		DeprecationMessage: resourceBrokerPoolsDeprecation,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -55,24 +64,13 @@ func (r *ResourceBrokerPoolsResource) Schema(_ context.Context, _ resource.Schem
 				Required:    true,
 				ElementType: types.StringType,
 				Description: "The broker pool names to be associated to the resource",
-				PlanModifiers: []planmodifier.Set{
-					setplanmodifier.RequiresReplace(),
-				},
 			},
 		},
 	}
 }
 
-func (r *ResourceBrokerPoolsResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	client, ok := req.ProviderData.(*britive.Client)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", fmt.Sprintf("Expected *britive.Client, got: %T", req.ProviderData))
-		return
-	}
-	r.client = client
+func (r *ResourceBrokerPoolsResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	r.pools.Configure(ctx, req, resp)
 }
 
 func (r *ResourceBrokerPoolsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -82,45 +80,12 @@ func (r *ResourceBrokerPoolsResource) Create(ctx context.Context, req resource.C
 		return
 	}
 
-	serverAccessResourceID := plan.ResourceID.ValueString()
+	plan.ID = types.StringValue(fmt.Sprintf("resources/%s/%s", plan.ResourceID.ValueString(), resourceBrokerPoolsSuffix))
 
-	serverAccessResourceName, err := r.client.GetResourceName(serverAccessResourceID)
-	if err != nil {
-		resp.Diagnostics.AddError("Error Getting Resource Name", err.Error())
-		return
-	}
-
-	var brokerPoolNames []string
-	resp.Diagnostics.Append(plan.BrokerPools.ElementsAs(ctx, &brokerPoolNames, false)...)
+	r.attach(ctx, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	err = r.client.AddBrokerPoolsResource(brokerPoolNames, serverAccessResourceName)
-	if err != nil {
-		resp.Diagnostics.AddError("Error Adding Broker Pools to Resource", err.Error())
-		return
-	}
-
-	log.Printf("[INFO] Submitted new broker pools %#v for the resource: %s", brokerPoolNames, serverAccessResourceID)
-
-	plan.ID = types.StringValue(fmt.Sprintf("resources/%s/broker-pools", serverAccessResourceID))
-
-	// Read back to confirm
-	retrievedPools, err := r.client.GetBrokerPoolsResource(serverAccessResourceName)
-	if err != nil {
-		resp.Diagnostics.AddError("Error Reading Broker Pools", err.Error())
-		return
-	}
-
-	var poolNames []string
-	for _, pool := range *retrievedPools {
-		poolNames = append(poolNames, pool.Name)
-	}
-
-	poolsSet, diags := types.SetValueFrom(ctx, types.StringType, poolNames)
-	resp.Diagnostics.Append(diags...)
-	plan.BrokerPools = poolsSet
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -132,7 +97,7 @@ func (r *ResourceBrokerPoolsResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	serverAccessResourceID, err := r.parseUniqueID(state.ID.ValueString())
+	serverAccessResourceID, err := r.pools.parseUniqueID(state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Error Parsing Resource ID", err.Error())
 		return
@@ -142,7 +107,7 @@ func (r *ResourceBrokerPoolsResource) Read(ctx context.Context, req resource.Rea
 
 	state.ResourceID = types.StringValue(serverAccessResourceID)
 
-	serverAccessResourceName, err := r.client.GetResourceName(serverAccessResourceID)
+	serverAccessResourceName, err := r.pools.client.GetResourceName(serverAccessResourceID)
 	if errors.Is(err, britive.ErrNotFound) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -152,33 +117,36 @@ func (r *ResourceBrokerPoolsResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	brokerPools, err := r.client.GetBrokerPoolsResource(serverAccessResourceName)
-	if errors.Is(err, britive.ErrNotFound) {
+	m := state.toPools()
+	if notFound := r.pools.readAttached(ctx, serverAccessResourceName, &m, &resp.Diagnostics); notFound {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	if err != nil {
-		resp.Diagnostics.AddError("Error Reading Broker Pools", err.Error())
+	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	log.Printf("[INFO] Received broker pools %#v for resource %s", brokerPools, serverAccessResourceName)
-
-	var poolNames []string
-	for _, pool := range *brokerPools {
-		poolNames = append(poolNames, pool.Name)
-	}
-
-	poolsSet, diags := types.SetValueFrom(ctx, types.StringType, poolNames)
-	resp.Diagnostics.Append(diags...)
-	state.BrokerPools = poolsSet
+	state.fromPools(m)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-func (r *ResourceBrokerPoolsResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// All fields are ForceNew, so update should never be called
-	resp.Diagnostics.AddError("Unexpected Update", "All fields are immutable - update should not be called")
+// Update replaces the attached broker pools in place.
+func (r *ResourceBrokerPoolsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state ResourceBrokerPoolsResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	plan.ID = state.ID
+
+	r.attach(ctx, &plan, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *ResourceBrokerPoolsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -188,92 +156,71 @@ func (r *ResourceBrokerPoolsResource) Delete(ctx context.Context, req resource.D
 		return
 	}
 
-	serverAccessResourceID, err := r.parseUniqueID(state.ID.ValueString())
+	serverAccessResourceID, err := r.pools.parseUniqueID(state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Error Parsing Resource ID", err.Error())
 		return
 	}
 
-	log.Printf("[INFO] Deleting broker pools for resource: %s", serverAccessResourceID)
+	log.Printf("[INFO] Deleting broker pools resource: %s", serverAccessResourceID)
 
-	err = r.client.DeleteBrokerPoolsResource(serverAccessResourceID)
-	if err != nil {
+	if err := r.pools.client.DeleteBrokerPoolsResource(serverAccessResourceID); err != nil {
 		resp.Diagnostics.AddError("Error Deleting Broker Pools", err.Error())
 		return
 	}
 
-	log.Printf("[INFO] Broker pools for the resource %s are deleted", serverAccessResourceID)
+	log.Printf("[INFO] Broker pools removed from the resource %s", serverAccessResourceID)
 }
 
 func (r *ResourceBrokerPoolsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	importID := req.ID
-	var resourceName string
-
-	// Support two formats: "resources/{resource_name}/broker-pools" or "{resource_name}/broker-pools"
-	if strings.HasPrefix(importID, "resources/") {
-		parts := strings.Split(importID, "/")
-		if len(parts) != 3 || parts[2] != "broker-pools" {
-			resp.Diagnostics.AddError("Invalid Import ID", fmt.Sprintf("Import ID must be 'resources/{resource_name}/broker-pools' or '{resource_name}/broker-pools', got: %s", importID))
-			return
-		}
-		resourceName = parts[1]
-	} else {
-		parts := strings.Split(importID, "/")
-		if len(parts) != 2 || parts[1] != "broker-pools" {
-			resp.Diagnostics.AddError("Invalid Import ID", fmt.Sprintf("Import ID must be 'resources/{resource_name}/broker-pools' or '{resource_name}/broker-pools', got: %s", importID))
-			return
-		}
-		resourceName = parts[0]
-	}
-
-	if strings.TrimSpace(resourceName) == "" {
-		resp.Diagnostics.AddError("Invalid Import ID", "Resource name cannot be empty")
+	resourceName, ok := parseImportResourceName(req.ID, resourceBrokerPoolsSuffix)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid Import ID", fmt.Sprintf("Import ID must be 'resources/{resource_name}/%[1]s' or '{resource_name}/%[1]s', got: %[2]s", resourceBrokerPoolsSuffix, req.ID))
 		return
 	}
 
-	log.Printf("[INFO] Importing broker pools for the resource : %s", resourceName)
+	log.Printf("[INFO] Importing broker pools for the resource: %s", resourceName)
 
-	// Look up resource by name to get ID
-	serverAccessResource, err := r.client.GetServerAccessResourceByName(resourceName)
-	if errors.Is(err, britive.ErrNotFound) {
-		resp.Diagnostics.AddError("Resource Not Found", fmt.Sprintf("Resource %s not found", resourceName))
+	m, ok := r.pools.importState(ctx, resourceName, func(id string) string {
+		return fmt.Sprintf("resources/%s/%s", id, resourceBrokerPoolsSuffix)
+	}, &resp.Diagnostics)
+	if !ok {
 		return
-	}
-	if err != nil {
-		resp.Diagnostics.AddError("Error Getting Resource", err.Error())
-		return
-	}
-
-	serverAccessResourceID := serverAccessResource.ResourceID
-
-	brokerPools, err := r.client.GetBrokerPoolsResource(resourceName)
-	if err != nil {
-		resp.Diagnostics.AddError("Error Reading Broker Pools", err.Error())
-		return
-	}
-
-	var poolNames []string
-	for _, pool := range *brokerPools {
-		poolNames = append(poolNames, pool.Name)
 	}
 
 	var state ResourceBrokerPoolsResourceModel
-	state.ID = types.StringValue(fmt.Sprintf("resources/%s/broker-pools", serverAccessResourceID))
-	state.ResourceID = types.StringValue(serverAccessResourceID)
-
-	poolsSet, diags := types.SetValueFrom(ctx, types.StringType, poolNames)
-	resp.Diagnostics.Append(diags...)
-	state.BrokerPools = poolsSet
-
+	state.fromPools(m)
+	if state.BrokerPools.IsNull() {
+		// broker_pools is required; a resource with no broker pools imports as an empty set.
+		state.BrokerPools = types.SetValueMust(types.StringType, nil)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-// Helper functions
-
-func (r *ResourceBrokerPoolsResource) parseUniqueID(id string) (string, error) {
-	parts := strings.Split(id, "/")
-	if len(parts) < 3 {
-		return "", fmt.Errorf("invalid resource ID format: %s (expected 'resources/{resourceID}/broker-pools')", id)
+// attach sends the configured broker pools and reads the result back into m.
+func (r *ResourceBrokerPoolsResource) attach(ctx context.Context, m *ResourceBrokerPoolsResourceModel, diags *diag.Diagnostics) {
+	pm := m.toPools()
+	r.pools.attach(ctx, &pm, diags)
+	if diags.HasError() {
+		return
 	}
-	return parts[1], nil
+	m.fromPools(pm)
+}
+
+// toPools converts to the shared model with no Bridges.
+func (m ResourceBrokerPoolsResourceModel) toPools() ResourcePoolsResourceModel {
+	return ResourcePoolsResourceModel{
+		ID:          m.ID,
+		ResourceID:  m.ResourceID,
+		BrokerPools: m.BrokerPools,
+		Bridges:     types.SetNull(types.StringType),
+	}
+}
+
+// fromPools copies the shared model back. Bridges attached outside Terraform are not part of
+// this resource: broker_pools then shows as empty, and the next apply puts the pools back.
+func (m *ResourceBrokerPoolsResourceModel) fromPools(p ResourcePoolsResourceModel) {
+	m.ID = p.ID
+	m.ResourceID = p.ResourceID
+	m.BrokerPools = p.BrokerPools
 }

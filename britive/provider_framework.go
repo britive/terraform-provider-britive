@@ -177,6 +177,7 @@ func (p *BritiveProvider) Configure(ctx context.Context, req provider.ConfigureR
 func (p *BritiveProvider) EphemeralResources(_ context.Context) []func() ephemeral.EphemeralResource {
 	return []func() ephemeral.EphemeralResource{
 		ephemeralresources.NewBrokerPoolTokenEphemeralResource,
+		ephemeralresources.NewBridgeTokenEphemeralResource,
 	}
 }
 
@@ -237,9 +238,12 @@ func (p *BritiveProvider) Resources(_ context.Context) []func() resource.Resourc
 		resourcemanager.NewProfilePermissionResource,
 		resourcemanager.NewProfilePolicyResource,
 		resourcemanager.NewResourceBrokerPoolsResource,
+		resourcemanager.NewResourcePoolsResource,
 		resourcemanager.NewRMProfilePolicyPrioritizationResource,
 		resourcemanager.NewBrokerPoolResource,
 		resourcemanager.NewBrokerPoolLabelsResource,
+		resourcemanager.NewBridgeResource,
+		resourcemanager.NewBridgeLabelsResource,
 	}
 }
 
