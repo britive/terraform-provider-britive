@@ -1,3 +1,9 @@
+## 3.0.8
+
+FEATURES:
+* **New Resource:** `britive_profile_policy_members`: Allows delegated membership administrators to manage members of existing application profile policies using names or IDs.
+* **New Resource:** `britive_resource_manager_profile_policy_members`: Provides the same functionality for resource manager profile policies.
+
 ## 3.0.7
 
 FEATURES:
