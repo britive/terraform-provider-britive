@@ -220,6 +220,7 @@ func (p *BritiveProvider) Resources(_ context.Context) []func() resource.Resourc
 		resources.NewAdvancedSettingsResource,
 		resources.NewProfilePolicyResource,
 		resources.NewProfilePolicyPrioritizationResource,
+		resources.NewProfilePolicyMembersResource,
 		resources.NewApplicationResource,
 		resources.NewApplicationScanScheduleResource,
 		resources.NewProfileResource,
@@ -238,6 +239,7 @@ func (p *BritiveProvider) Resources(_ context.Context) []func() resource.Resourc
 		resourcemanager.NewProfilePolicyResource,
 		resourcemanager.NewResourceBrokerPoolsResource,
 		resourcemanager.NewRMProfilePolicyPrioritizationResource,
+		resourcemanager.NewRMProfilePolicyMembersResource,
 		resourcemanager.NewBrokerPoolResource,
 		resourcemanager.NewBrokerPoolLabelsResource,
 	}
