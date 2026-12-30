@@ -1133,6 +1133,8 @@ The following arguments are supported:
 
 * `scan_enabled` - (Optional) Whether scheduled scanning is enabled for this application. Left **unmanaged** when omitted from config - see `scan_enabled` Semantics below.
 
+* `permission_label_policies_enabled` - (Optional) Whether Permission Label Policies are enabled for this application. When `true`, the application's permissions can be labeled and [`britive_application_security_policy`](application_security_policy.md) resources can be created for it. Default: `false`, so removing the argument turns the setting off. Britive refuses to set it to `false` while any security policy exists on the application: delete the policies first, in the same apply or before.
+
 ## Attribute Reference
 
 In addition to the above arguments, the following attributes are exported.

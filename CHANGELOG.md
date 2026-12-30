@@ -1,3 +1,13 @@
+## 3.0.8
+
+FEATURES:
+* **New Resource:** `britive_permission_label` : Create and manage tenant-wide permission labels and their allowed values. Applying labels to permissions stays in the Britive console and API.
+* **New Resource:** `britive_application_security_policy` : Create and manage label-based security policies on an application, with IP restriction, time of access, step-up verification and profile timeout controls.
+* **New Resource:** `britive_application_security_policy_prioritization` : Turn security policy prioritization on for an application and set the priority of its security policies.
+
+ENHANCEMENTS:
+* **Resource:** `britive_application` : Added `permission_label_policies_enabled` to turn Permission Label Policies on or off for the application.
+
 ## 3.0.7
 
 FEATURES:

@@ -1063,3 +1063,102 @@ type ServiceIdentityFederated struct {
 	TokenDuration     int64                             `json:"tokenDuration"`
 	MappingAttributes []ServiceIdentityMappingAttribute `json:"mappingAttributes"`
 }
+
+// PermissionLabel - a tenant-wide label that can be applied to application permissions
+// (GET/POST /api/permission-labels, GET/PATCH/DELETE /api/permission-labels/{id}).
+type PermissionLabel struct {
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// LabelColor is a pointer because a PATCH that leaves it out keeps the old color:
+	// clearing it takes an explicit "" (the API then stores null).
+	LabelColor *string                `json:"labelColor,omitempty"`
+	Values     []PermissionLabelValue `json:"values"`
+}
+
+// PermissionLabelValue - one allowed value of a permission label. On PATCH, a value sent
+// with its ID is kept, a value without an ID is created, and a value left out is removed.
+type PermissionLabelValue struct {
+	ID          string `json:"id,omitempty"`
+	Value       string `json:"value"`
+	Description string `json:"description"`
+}
+
+// PermissionLabelList - list response of GET /api/permission-labels.
+type PermissionLabelList struct {
+	Count int               `json:"count"`
+	Data  []PermissionLabel `json:"data"`
+}
+
+// SecurityPolicySettings - GET/PATCH /api/security-policies/apps/{appId}/settings.
+// PATCH takes a partial body, so both fields are pointers and only the one being
+// changed is sent.
+type SecurityPolicySettings struct {
+	Enabled               *bool `json:"enabled,omitempty"`
+	PrioritizationEnabled *bool `json:"prioritizationEnabled,omitempty"`
+}
+
+// SecurityPolicy - a label-based security policy on an application
+// (/api/security-policies/apps/{appId}/policies).
+type SecurityPolicy struct {
+	ID          string                    `json:"id,omitempty"`
+	Name        string                    `json:"name"`
+	Description string                    `json:"description"`
+	Status      string                    `json:"status,omitempty"`
+	Priority    *int                      `json:"priority,omitempty"`
+	Condition   []SecurityPolicyCondition `json:"condition"`
+	Controls    SecurityPolicyControls    `json:"controls"`
+	CreatedOn   string                    `json:"createdOn,omitempty"`
+	UpdatedOn   string                    `json:"updatedOn,omitempty"`
+}
+
+// SecurityPolicyCondition - one label of a security policy condition. The label and its
+// values are referenced by name. Values of one label are ORed; different labels are ANDed.
+type SecurityPolicyCondition struct {
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
+}
+
+// SecurityPolicyControls - the controls a matching security policy applies at checkout.
+// Unset controls are omitted from requests; the API returns them as null or {}.
+type SecurityPolicyControls struct {
+	IPAddress             *string                     `json:"ipAddress,omitempty"`
+	TimeOfAccess          *SecurityPolicyTimeOfAccess `json:"timeOfAccess,omitempty"`
+	StepUpCondition       *SecurityPolicyStepUp       `json:"stepUpCondition,omitempty"`
+	ProfileTimeoutMinutes *int                        `json:"profileTimeoutMinutes,omitempty"`
+}
+
+// SecurityPolicyTimeOfAccess - holds exactly one of DaysSchedule or DateSchedule.
+type SecurityPolicyTimeOfAccess struct {
+	DaysSchedule *SecurityPolicyDaysSchedule `json:"daysSchedule,omitempty"`
+	DateSchedule *SecurityPolicyDateSchedule `json:"dateSchedule,omitempty"`
+}
+
+// SecurityPolicyDaysSchedule - a recurring weekly window; times are HH:MM:SS.
+type SecurityPolicyDaysSchedule struct {
+	FromTime string   `json:"fromTime"`
+	ToTime   string   `json:"toTime"`
+	Timezone string   `json:"timezone"`
+	Days     []string `json:"days"`
+}
+
+// SecurityPolicyDateSchedule - a one-off window; dates are "YYYY-MM-DD HH:MM:SS".
+type SecurityPolicyDateSchedule struct {
+	FromDate string `json:"fromDate"`
+	ToDate   string `json:"toDate"`
+	Timezone string `json:"timezone"`
+}
+
+// SecurityPolicyStepUp - step-up verification. The API also returns enforceFactor and
+// forRegistration (always false in captures); the UI never sends them, so neither does this.
+// An unset control comes back as {}, which decodes to an empty Factor.
+type SecurityPolicyStepUp struct {
+	Factor       string `json:"factor,omitempty"`
+	AlwaysPrompt bool   `json:"alwaysPrompt"`
+}
+
+// SecurityPolicyList - list response of GET /api/security-policies/apps/{appId}/policies.
+type SecurityPolicyList struct {
+	Count int              `json:"count"`
+	Data  []SecurityPolicy `json:"data"`
+}
