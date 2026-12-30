@@ -14,7 +14,7 @@ Use it as a delegated membership administrator: a user with the `ApplicationProf
 
 ~> Do not manage the same policy's members with both `britive_profile_policy` and `britive_profile_policy_members`.
 
-~> **Admin and delegated admin conflict**: If both admins manage members of the same policy through separate Terraform configurations, each apply can overwrite the other's member list. Assign one owner for managing policy members and add `lifecycle { ignore_changes = [members] }` to the admin's resource to prevent members from being removed. Simply omitting members is not enough, as it defaults to {} and removes all members on the next apply.
+~> **Admin and delegated admin conflict**: If both admins manage members of the same policy through separate Terraform configurations, each apply can overwrite the other's member list. Assign one owner for managing policy members and add `lifecycle { ignore_changes = [members, is_active] }` to the admin's resource to prevent members from being removed. Simply omitting members is not enough, as it defaults to {} and removes all members on the next apply. Include `is_active` because a policy with no members is disabled, which shows as a diff in the admin's plan.
 
 ~> Destroying this resource removes every member from the policy. A policy with no members is disabled.
 
