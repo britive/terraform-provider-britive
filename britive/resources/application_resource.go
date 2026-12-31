@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -59,6 +60,9 @@ type ApplicationResourceModel struct {
 	EntityRootEnvironmentGroupID types.String `tfsdk:"entity_root_environment_group_id"`
 	TaskServiceID                types.String `tfsdk:"task_service_id"`
 	ScanEnabled                  types.Bool   `tfsdk:"scan_enabled"`
+	// PermissionLabelPoliciesEnabled maps to the application's security policy settings
+	// (GET/PATCH /api/security-policies/apps/{appId}/settings, field "enabled").
+	PermissionLabelPoliciesEnabled types.Bool `tfsdk:"permission_label_policies_enabled"`
 	// Properties, SensitiveProperties, and UserAccountMappings are types.Set (rather than a plain
 	// Go slice) because the underlying blocks can arrive as unknown during ValidateResourceConfig
 	// (e.g. when built from a value that is only known after apply). A plain slice type cannot
@@ -180,6 +184,12 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.UseStateForUnknown(),
 				},
+			},
+			"permission_label_policies_enabled": schema.BoolAttribute{
+				Description: "Whether Permission Label Policies are enabled for this application. When true, permissions can be labeled and britive_application_security_policy resources can be created for the application. Defaults to false, so removing the attribute turns the feature off. The API refuses to turn it off while any security policy exists on the application.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
 			},
 		},
 		Blocks: map[string]schema.Block{
@@ -485,6 +495,12 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 		plan.EntityRootEnvironmentGroupID = types.StringValue(rootEnvID)
 	}
 
+	// Permission Label Policies: apply when configured, otherwise reflect the backend's value.
+	// A failure doesn't roll back the application, which already exists; state is still written.
+	if err := r.applyPermissionLabelPolicies(&plan, types.BoolNull()); err != nil {
+		resp.Diagnostics.AddError("Error Setting Permission Label Policies", err.Error())
+	}
+
 	// The backend registers this application's scan task service automatically at creation
 	// time, but asynchronously - a lookup this soon after creation can transiently 404/error
 	// (e.g. "E1004: Task service does not exist ...") before it exists yet. Retried with a
@@ -641,6 +657,8 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 	}
 	state.ScanEnabled = types.BoolValue(taskService.Enabled)
 
+	state.PermissionLabelPoliciesEnabled = r.readPermissionLabelPolicies(applicationID, state.PermissionLabelPoliciesEnabled)
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -776,6 +794,11 @@ func (r *ApplicationResource) Update(ctx context.Context, req resource.UpdateReq
 				plan.ScanEnabled = types.BoolValue(enabled)
 			}
 		}
+	}
+
+	// Permission Label Policies: only calls the API when the planned value differs from state.
+	if err := r.applyPermissionLabelPolicies(&plan, state.PermissionLabelPoliciesEnabled); err != nil {
+		resp.Diagnostics.AddError("Error Updating Permission Label Policies", err.Error())
 	}
 
 	// Read back to populate all fields
@@ -932,9 +955,61 @@ func (r *ApplicationResource) ImportState(ctx context.Context, req resource.Impo
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("task_service_id"), taskService.TaskServiceID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("scan_enabled"), taskService.Enabled)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("permission_label_policies_enabled"), r.readPermissionLabelPolicies(applicationID, types.BoolNull()))...)
 }
 
 // Helper functions
+
+// applyPermissionLabelPolicies reconciles permission_label_policies_enabled after a create or
+// update. The planned value (default false) is sent with PATCH .../settings {"enabled": v}
+// when it differs from prior; only "enabled" is sent so the prioritization flag, owned by
+// britive_application_security_policy_prioritization, is left alone. On create, prior is
+// null and a new application starts with the feature off, so false needs no call.
+func (r *ApplicationResource) applyPermissionLabelPolicies(plan *ApplicationResourceModel, prior types.Bool) error {
+	applicationID := plan.ID.ValueString()
+	desired := plan.PermissionLabelPoliciesEnabled
+
+	if desired.IsUnknown() || desired.IsNull() {
+		desired = types.BoolValue(false)
+		plan.PermissionLabelPoliciesEnabled = desired
+	}
+	if prior.IsNull() || prior.IsUnknown() {
+		prior = types.BoolValue(false)
+	}
+	if desired.Equal(prior) {
+		return nil
+	}
+
+	enabled := desired.ValueBool()
+	settings, err := r.client.PatchSecurityPolicySettings(applicationID, britive.SecurityPolicySettings{Enabled: &enabled})
+	if err != nil {
+		// Record what the backend actually has, not the value that failed to apply.
+		plan.PermissionLabelPoliciesEnabled = r.readPermissionLabelPolicies(applicationID, prior)
+		if !enabled {
+			return fmt.Errorf("could not disable Permission Label Policies (delete every security policy of the application first): %w", err)
+		}
+		return fmt.Errorf("could not enable Permission Label Policies: %w", err)
+	}
+	if settings.Enabled != nil {
+		plan.PermissionLabelPoliciesEnabled = types.BoolValue(*settings.Enabled)
+	}
+	return nil
+}
+
+// readPermissionLabelPolicies returns the application's current Permission Label Policies
+// flag. The settings endpoint may not be available for every tenant or application type;
+// a failed read must not break applications that never use this feature, so on error the
+// fallback value is returned, or false (the attribute's default) when there is none.
+func (r *ApplicationResource) readPermissionLabelPolicies(applicationID string, fallback types.Bool) types.Bool {
+	settings, err := r.client.GetSecurityPolicySettings(applicationID)
+	if err != nil || settings == nil || settings.Enabled == nil {
+		if fallback.IsUnknown() || fallback.IsNull() {
+			return types.BoolValue(false)
+		}
+		return fallback
+	}
+	return types.BoolValue(*settings.Enabled)
+}
 
 // setScanEnabled enables or disables scheduled scanning for an application's scan task
 // service, given its already-resolved taskServiceID, and returns the resulting actual enabled

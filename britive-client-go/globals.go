@@ -33,6 +33,8 @@ const (
 	serverAccessLockName             = "serverAccess"
 	resourceManagerResourcePolicy    = "resourceManagerResourcePolicy"
 	brokerPoolLockName               = "brokerPool"
+	permissionLabelLockName          = "permissionLabel"
+	securityPolicyLockName           = "securityPolicy"
 )
 
 var (
